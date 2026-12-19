@@ -214,5 +214,14 @@ export async function dev({ root, port }) {
   await server.listen()
   const urls = server.resolvedUrls ?? { local: [], network: [] }
   const url = urls.local[0] ?? `http://localhost:${server.config.server.port}/`
-  return { url, network: urls.network, close: () => server.close() }
+  // ScreenKit Go devices in the server's lobby (@screenkit/vite-plugin dev.js).
+  const handle = server.screenkit ?? { devices: () => [], open: () => false, reloadAll: () => 0 }
+  return {
+    url,
+    network: urls.network,
+    devices: () => handle.devices(),
+    openOn: (id) => handle.open(id),
+    reloadAll: () => handle.reloadAll(),
+    close: () => server.close(),
+  }
 }

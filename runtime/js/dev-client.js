@@ -104,62 +104,81 @@
     ctx.fillText(footer, size * 2, h - size * 1.5);
   }
 
+  // A panel: a WebGL canvas layer at a CSS rect, over the app, showing what a
+  // `paint(ctx, w, h)` drew on a 2D scratch canvas -- a 2D canvas is a scratch
+  // surface here, and only GL reaches the screen. The error screen, the dev menu,
+  // the logs and the performance readout are each one.
+  function createPanel(x, y, w, h) {
+    var canvas = document.createElement('canvas');
+    canvas.width = w;
+    canvas.height = h;
+    canvas.style.position = 'fixed';
+    canvas.style.left = x + 'px';
+    canvas.style.top = y + 'px';
+    canvas.style.width = w + 'px';
+    canvas.style.height = h + 'px';
+    canvas.style.zIndex = '2147483647';
+    document.body.appendChild(canvas);
+    var gl = canvas.getContext('webgl');
+    var shader = function (type, source) {
+      var s = gl.createShader(type);
+      gl.shaderSource(s, source);
+      gl.compileShader(s);
+      return s;
+    };
+    var program = gl.createProgram();
+    gl.attachShader(program, shader(gl.VERTEX_SHADER,
+      'attribute vec2 p; varying vec2 uv; void main() { uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }'));
+    gl.attachShader(program, shader(gl.FRAGMENT_SHADER,
+      'precision mediump float; varying vec2 uv; uniform sampler2D t; void main() { gl_FragColor = texture2D(t, uv); }'));
+    gl.linkProgram(program);
+    var buffer = gl.createBuffer();
+    gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+    gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
+    var texture = gl.createTexture();
+    gl.bindTexture(gl.TEXTURE_2D, texture);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
+    gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
+    var text = document.createElement('canvas');
+    text.width = w;
+    text.height = h;
+    var removed = false;
+    return {
+      draw: function (paint) {
+        if (removed) return;
+        paint(text.getContext('2d'), w, h);
+        requestAnimationFrame(function () {
+          if (removed) return;
+          gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
+          gl.useProgram(program);
+          gl.bindTexture(gl.TEXTURE_2D, texture);
+          gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, text);
+          gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
+          var at = gl.getAttribLocation(program, 'p');
+          gl.enableVertexAttribArray(at);
+          gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
+          gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+        });
+      },
+      remove: function () {
+        removed = true;
+        if (canvas.parentNode) canvas.parentNode.removeChild(canvas);
+      }
+    };
+  }
+
+  function screenSize() {
+    return { w: window.innerWidth || 1280, h: window.innerHeight || 720 };
+  }
+
   function showOverlay(title, detail, footer) {
     try {
-      var w = window.innerWidth || 1280;
-      var h = window.innerHeight || 720;
-      if (!overlay) {
-        var canvas = document.createElement('canvas');
-        canvas.width = w;
-        canvas.height = h;
-        canvas.style.position = 'fixed';
-        canvas.style.left = '0px';
-        canvas.style.top = '0px';
-        canvas.style.width = w + 'px';
-        canvas.style.height = h + 'px';
-        canvas.style.zIndex = '2147483647';
-        document.body.appendChild(canvas);
-        var gl = canvas.getContext('webgl');
-        var shader = function (type, source) {
-          var s = gl.createShader(type);
-          gl.shaderSource(s, source);
-          gl.compileShader(s);
-          return s;
-        };
-        var program = gl.createProgram();
-        gl.attachShader(program, shader(gl.VERTEX_SHADER,
-          'attribute vec2 p; varying vec2 uv; void main() { uv = vec2(p.x * 0.5 + 0.5, 0.5 - p.y * 0.5); gl_Position = vec4(p, 0.0, 1.0); }'));
-        gl.attachShader(program, shader(gl.FRAGMENT_SHADER,
-          'precision mediump float; varying vec2 uv; uniform sampler2D t; void main() { gl_FragColor = texture2D(t, uv); }'));
-        gl.linkProgram(program);
-        var buffer = gl.createBuffer();
-        gl.bindBuffer(gl.ARRAY_BUFFER, buffer);
-        gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1, -1, 1, -1, -1, 1, 1, 1]), gl.STATIC_DRAW);
-        var texture = gl.createTexture();
-        gl.bindTexture(gl.TEXTURE_2D, texture);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MIN_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_MAG_FILTER, gl.LINEAR);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE);
-        gl.texParameteri(gl.TEXTURE_2D, gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE);
-        var text = document.createElement('canvas');
-        overlay = { gl: gl, program: program, buffer: buffer, texture: texture, text: text };
-      }
-      overlay.text.width = w;
-      overlay.text.height = h;
-      paintReport(overlay.text.getContext('2d'), w, h, title, detail,
-                  footer || 'Save a fix to reload.  Cmd+R reloads now.');
-      var o = overlay;
-      requestAnimationFrame(function () {
-        var gl = o.gl;
-        gl.viewport(0, 0, gl.drawingBufferWidth, gl.drawingBufferHeight);
-        gl.useProgram(o.program);
-        gl.bindTexture(gl.TEXTURE_2D, o.texture);
-        gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, o.text);
-        gl.bindBuffer(gl.ARRAY_BUFFER, o.buffer);
-        var at = gl.getAttribLocation(o.program, 'p');
-        gl.enableVertexAttribArray(at);
-        gl.vertexAttribPointer(at, 2, gl.FLOAT, false, 0, 0);
-        gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4);
+      var size = screenSize();
+      if (!overlay) overlay = createPanel(0, 0, size.w, size.h);
+      overlay.draw(function (ctx, w, h) {
+        paintReport(ctx, w, h, title, detail, footer || 'Save a fix to reload.  Cmd+R reloads now.');
       });
     } catch (e) {
       // The overlay is a convenience; the log line is the report.
@@ -331,6 +350,195 @@
     });
   }
 
+  // ---- device logs ---------------------------------------------------------
+  //
+  // Every console line is kept (the dev menu's Logs) and, on ScreenKit Go -- a
+  // TV, whose own console nobody is watching -- sent to the dev server, which
+  // prints it in the `screenkit dev` terminal. A window `screenkit dev` opened
+  // itself already writes to that terminal, so it does not send.
+
+  var LOG_LIMIT = 200;
+  var logs = [];
+  var outbox = [];
+  var forwarding = !!dev.hasLauncher;
+
+  function stringify(value) {
+    if (typeof value === 'string') return value;
+    if (value instanceof Error) return value.stack || String(value);
+    try {
+      var json = JSON.stringify(value);
+      return json === undefined ? String(value) : json;
+    } catch (e) {
+      return String(value);
+    }
+  }
+
+  function captureConsole() {
+    ['log', 'info', 'warn', 'error', 'debug'].forEach(function (level) {
+      var original = console[level];
+      if (typeof original !== 'function') return;
+      console[level] = function () {
+        var parts = [];
+        for (var i = 0; i < arguments.length; i++) parts.push(stringify(arguments[i]));
+        var line = { level: level, text: parts.join(' ') };
+        logs.push(line);
+        if (logs.length > LOG_LIMIT) logs.shift();
+        if (forwarding) outbox.push(line);
+        return original.apply(console, arguments);
+      };
+    });
+    if (!forwarding) return;
+    setInterval(function () {
+      if (!outbox.length) return;
+      var lines = outbox.splice(0, outbox.length);
+      postJson('/@screenkit/send', {
+        type: 'custom', event: 'screenkit:log',
+        data: { device: (dev.device && dev.device.name) || 'device', lines: lines }
+      }).then(null, function () {});
+    }, 300);
+  }
+
+  // ---- the dev menu --------------------------------------------------------
+  //
+  // Menu on a remote (ContextMenu), or Cmd/Ctrl+D on a keyboard. While it is open
+  // it takes every key, in the capture phase at window, before the app's own
+  // listeners -- the app never sees a key meant for the menu.
+
+  var menu = null;      // { panel, items, index, view: 'menu' | 'logs' }
+  var perf = null;      // { panel, frames, since }
+
+  function menuItems() {
+    var items = [{ label: 'Reload', run: function () { dev.restart(); } }];
+    if (dev.hasLauncher) items.push({ label: 'Back to ScreenKit Go', run: function () { dev.home(); } });
+    items.push({ label: perf ? 'Hide performance' : 'Show performance', run: togglePerf });
+    items.push({ label: 'Logs (' + logs.length + ')', run: function () { menu.view = 'logs'; drawMenu(); } });
+    items.push({ label: 'Close', run: closeMenu });
+    return items;
+  }
+
+  function drawMenu() {
+    if (!menu) return;
+    menu.panel.draw(function (ctx, w, h) {
+      var size = Math.max(16, Math.round(h / 30));
+      ctx.fillStyle = '#0d1117';
+      ctx.fillRect(0, 0, w, h);
+      ctx.fillStyle = '#f0f6fc';
+      ctx.font = 'bold ' + Math.round(size * 1.3) + 'px sans-serif';
+      ctx.fillText(menu.view === 'logs' ? 'Logs' : 'ScreenKit dev menu', size * 2, size * 2.5);
+      ctx.font = size + 'px sans-serif';
+      ctx.fillStyle = '#8b949e';
+      ctx.fillText(SERVER, size * 2, size * 4);
+      if (menu.view === 'logs') {
+        ctx.font = Math.round(size * 0.8) + 'px monospace';
+        var rows = Math.floor((h - size * 8) / (size * 1.1));
+        var shown = logs.slice(-rows);
+        for (var i = 0; i < shown.length; i++) {
+          ctx.fillStyle = shown[i].level === 'error' ? '#ff7b72' : shown[i].level === 'warn' ? '#e3b341' : '#c9d1d9';
+          ctx.fillText(shown[i].text.split('\n')[0].slice(0, 160), size * 2, size * 6 + i * size * 1.1);
+        }
+        ctx.fillStyle = '#6e7681';
+        ctx.font = size + 'px sans-serif';
+        ctx.fillText('Back returns to the menu', size * 2, h - size * 1.5);
+        return;
+      }
+      for (var j = 0; j < menu.items.length; j++) {
+        var y = size * 6 + j * size * 2.4;
+        if (j === menu.index) {
+          ctx.fillStyle = '#1f6feb';
+          ctx.fillRect(size * 1.5, y - size * 1.5, w - size * 3, size * 2.1);
+        }
+        ctx.fillStyle = '#f0f6fc';
+        ctx.font = Math.round(size * 1.1) + 'px sans-serif';
+        ctx.fillText(menu.items[j].label, size * 2.5, y);
+      }
+      ctx.fillStyle = '#6e7681';
+      ctx.font = size + 'px sans-serif';
+      ctx.fillText('Up/Down choose  |  OK selects  |  Back closes', size * 2, h - size * 1.5);
+    });
+  }
+
+  function openMenu() {
+    if (menu) return;
+    var size = screenSize();
+    menu = { panel: createPanel(0, 0, size.w, size.h), items: menuItems(), index: 0, view: 'menu' };
+    drawMenu();
+  }
+
+  function closeMenu() {
+    if (!menu) return;
+    menu.panel.remove();
+    menu = null;
+  }
+
+  function togglePerf() {
+    closeMenu();
+    if (perf) {
+      perf.panel.remove();
+      perf = null;
+      return;
+    }
+    perf = { panel: createPanel(16, 16, 300, 60), frames: 0, since: Date.now(), worst: 0, last: 0 };
+    var tick = function (now) {
+      if (!perf) return;
+      perf.frames++;
+      if (perf.last) perf.worst = Math.max(perf.worst, now - perf.last);
+      perf.last = now;
+      var elapsed = Date.now() - perf.since;
+      if (elapsed >= 500) {
+        var fps = Math.round(perf.frames * 1000 / elapsed);
+        var worst = perf.worst.toFixed(1);
+        perf.panel.draw(function (ctx, w, h) {
+          ctx.fillStyle = 'rgba(13,17,23,1)';
+          ctx.fillRect(0, 0, w, h);
+          ctx.fillStyle = fps >= 55 ? '#3fb950' : fps >= 30 ? '#e3b341' : '#ff7b72';
+          ctx.font = 'bold 26px monospace';
+          ctx.fillText(fps + ' fps', 14, 38);
+          ctx.fillStyle = '#8b949e';
+          ctx.font = '18px monospace';
+          ctx.fillText('worst ' + worst + ' ms', 150, 36);
+        });
+        perf.frames = 0;
+        perf.worst = 0;
+        perf.since = Date.now();
+      }
+      requestAnimationFrame(tick);
+    };
+    requestAnimationFrame(tick);
+  }
+
+  function onKey(event) {
+    var key = event.key;
+    var opens = key === 'ContextMenu' || ((event.metaKey || event.ctrlKey) && (key === 'd' || key === 'D'));
+    if (!menu && !opens) return;
+    event.stopImmediatePropagation();
+    event.preventDefault();
+    if (!menu) return openMenu();
+    if (opens) return closeMenu();
+    if (menu.view === 'logs') {
+      if (key === 'Escape' || key === 'Backspace' || key === 'GoBack' || key === 'BrowserBack') {
+        menu.view = 'menu';
+        drawMenu();
+      }
+      return;
+    }
+    if (key === 'ArrowUp') menu.index = (menu.index + menu.items.length - 1) % menu.items.length;
+    else if (key === 'ArrowDown') menu.index = (menu.index + 1) % menu.items.length;
+    else if (key === 'Enter' || key === ' ') return menu.items[menu.index].run();
+    else if (key === 'Escape' || key === 'Backspace' || key === 'GoBack' || key === 'BrowserBack') return closeMenu();
+    else return;
+    drawMenu();
+  }
+
+  function installDevTools() {
+    captureConsole();
+    window.addEventListener('keydown', onKey, true);
+    // The app sees neither half of a key the menu took.
+    window.addEventListener('keyup', function (event) {
+      if (menu || event.key === 'ContextMenu') event.stopImmediatePropagation();
+    }, true);
+  }
+
+  installDevTools();
   console.log(TAG + ' ' + SERVER);
   start(0);
 })();
