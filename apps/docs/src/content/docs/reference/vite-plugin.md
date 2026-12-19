@@ -49,6 +49,29 @@ silent.
 - **`shaka-player` resolved to `@screenkit/shaka`** — Shaka's API over the platform players, since
   real Shaka needs Media Source Extensions. Shaka code builds unmodified.
 
+## Under `vite dev`
+
+The same `screenkit()` serves the app to a ScreenKit window (`screenkit dev`). It adds nothing to the
+browser's dev server; it adds a second Vite **environment**, `screenkit`, for the runtime:
+
+- Vite's module-runner transform, which is what the window's `ModuleRunner` evaluates (Hermes has no
+  ES-module loader);
+- every dependency through Vite (`resolve.noExternal`), resolved as a browser resolves it, and
+  pre-bundled to ESM so packages that are CommonJS underneath work. `@lightningjs/*` is kept out of
+  the pre-bundle so its build fixes still see each module;
+- only the syntax the pinned Hermes rejects is lowered: async generators, `for await` and the regex
+  `v` flag.
+
+The window talks to these routes on the dev server:
+
+| Route | |
+|---|---|
+| `GET /@screenkit/client.json` | the entry (`index.html`'s module script) and the routes below |
+| `GET /@screenkit/runner.js` | your Vite's own `vite/module-runner`, as a script |
+| `POST /@screenkit/invoke` | a module-runner request, `fetchModule` above all |
+| `GET /@screenkit/events` | Server-Sent Events: updates, full reloads, errors |
+| `POST /@screenkit/send` | what the runner sends back |
+
 ## Errors it raises on purpose
 
 - **`@vitejs/plugin-legacy` present twice**, as when a merged app config brings its own preset.

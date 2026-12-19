@@ -740,3 +740,35 @@
     `canvas-placed`. A conformance fix belongs with the vendored renderer (an `expo-gl.rules` patch
     row plus a re-run), not with the canvas change.
 
+- source_spec: `/Users/narekh/.claude/plans/lets-explore-current-developer-synthetic-iverson.md` (DX plan, 2026-12-19)
+  summary: `screenkit dev` and `screenkit run` drive the macOS host only.
+  evidence: SCREENKIT_DEV_CLIENT is on by default only for the macOS host (runtime/CMakeLists.txt), and
+    the CLI's resolveHost knows one platform. tvOS (SCREENKIT_DEV_SERVER at launch), Android TV (adb
+    reverse, an APK built with the dev client) and the Pi still go through their device scripts, which
+    run packages, not a dev session. The dev client itself is platform-neutral JS over fetch and
+    EventSource; what each target lacks is the host flag and a way to give it the server URL.
+
+- source_spec: DX plan, 2026-12-19
+  summary: No downloadable host: outside this repository `screenkit run`/`dev` need --host or SCREENKIT_HOST.
+  evidence: The plan's ~/.screenkit/hosts/<runtimeVersion>/ cache, pinned by sha256 like
+    tools/prebuilts/fetch.mjs, waits on somewhere to publish the archive; there is no VCS remote or
+    release bucket yet.
+
+- source_spec: DX plan, 2026-12-19
+  summary: webpack and esbuild projects are detected but not built.
+  evidence: src/bundlers/detect.js names them and adapterFor() refuses with a clear message. Planned: the
+    shared transforms (Hermes built-ins, Lightning fixes, shaka alias) on unplugin in packages/core, a
+    single-script packer layout, and per-bundler generated configs (webpack.screenkit.config.js,
+    esbuild.screenkit.mjs) with reload-mode dev.
+
+- source_spec: DX plan, 2026-12-19
+  summary: In `screenkit dev`, pixi-hello logs an unhandled `renderbufferStorageMultisample() isn't implemented` rejection its package never logs.
+  evidence: Both paths get a WebGL2 context, so Pixi enables MSAA render targets in both; dev renders
+    the same picture as the package (window captures compared), but only dev reaches the vendored
+    expo-gl call that is not implemented. Not yet understood why the package never reaches it. Either
+    implement renderbufferStorageMultisample in the vendored GL or find the path difference.
+
+- source_spec: DX plan, 2026-12-19
+  summary: Device `console` output reaches the terminal only because the macOS host's stdout is inherited.
+  evidence: A host on another device (`--no-window` + a LAN host) logs to its own console. Forwarding
+    `console.*` over the dev server (a `screenkit:log` event on /@screenkit/send) is the fix.

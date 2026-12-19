@@ -1,21 +1,126 @@
 ---
-title: screenkit bundle
-description: Turn a finished ScreenKit Vite build into a .skpkg package, and the manifest gate the host applies to it.
+title: The screenkit CLI
+description: init, dev, build, run, doctor and bundle -- each working through the bundler the app already uses.
 ---
 
 ```sh
-screenkit bundle [dist] [--out <package>]
+screenkit init          # add ScreenKit to an existing app
+screenkit dev           # the app's dev server, live in a ScreenKit window
+screenkit build         # the app's bundler + its ScreenKit config -> app.skpkg
+screenkit run macos     # build, then run the package in a ScreenKit window
+screenkit doctor        # check everything the others need
+screenkit bundle        # pack a finished build into a .skpkg
+```
+
+Every command except `bundle` starts by **detecting the bundler the project already uses**. It
+looks, in order, at a config file in the app's root (`vite.config.*`, `webpack.config.*`, or an
+esbuild build script that the `build` npm script runs), then at `package.json` dependencies, then at
+the `dev`/`build` scripts. Two bundlers at the same level is an error until `--bundler` picks one.
+ScreenKit runs the bundler resolved from your app, never one of its own.
+
+Today **Vite** (7 and 8) has an adapter. webpack and esbuild are detected and named, but not built
+yet.
+
+Exit status: `0` on success, `1` for a failure the command explains, `2` for a command line it
+cannot run as written.
+
+## screenkit init
+
+```sh
+screenkit init [--root <dir>] [--bundler <name>] [--force]
+```
+
+Writes the ScreenKit config for the detected bundler beside the app's own config. For Vite that is
+`vite.screenkit.config.js` (`.mjs` in a package without `"type": "module"`, `.ts` beside a
+TypeScript config):
+
+```js
+export default defineConfig(async (env) =>
+  mergeConfig(
+    { plugins: [screenkit()] },                // first: the Lightning fixes run before Blits' plugins
+    await loadAppConfig(appConfig, env),       // your config, minus a browser legacy() preset
+  ),
+)
+```
+
+It also adds the `screenkit:dev`, `screenkit:build` and `screenkit:run` scripts and any missing
+devDependencies (`@screenkit/cli`, `@screenkit/vite-plugin`, `@vitejs/plugin-legacy` on your Vite's
+major, `terser`). It appends `dist-screenkit/`, `app.skpkg/` and `app.skpkg.js` to `.gitignore`
+unless git already ignores them. Nothing that exists is changed; `--force` rewrites the config file
+only.
+
+## screenkit dev
+
+```sh
+screenkit dev [--size WxH] [--port <n>] [--no-window] [--host <path>] [--root <dir>]
+```
+
+Starts the app's `vite dev` with the ScreenKit config, listening on every interface, and opens
+`screenkit-host --window --dev <url>`. Closing the window or pressing Ctrl+C stops both.
+
+| What happens | How |
+|---|---|
+| First load | the window fetches the entry from `index.html` and runs the module graph through Vite's own `ModuleRunner` |
+| An edit | Vite invalidates what changed; a module that accepts HMR is updated in place, anything else restarts the app in a fresh runtime in the same window |
+| After a restart | only the modules Vite invalidated are sent again; the rest come from the window's cache |
+| An error | drawn on screen and logged; the next save recovers |
+| Server stopped | the window shows that it is waiting and retries every 2 s |
+| ⌘R | reloads |
+
+In dev the document's `location` is the dev server, so `fetch('/x')`, `new URL(src, location.href)`
+and relative assets all reach it, as in a browser tab. `--no-window` starts only the server, for a
+host on another device: `screenkit-host --window --dev http://<LAN address>:<port>/`.
+
+## screenkit build
+
+```sh
+screenkit build [--root <dir>] [--bundler <name>] [--mode <mode>] [--out <package>]
+```
+
+Runs the app's bundler with its ScreenKit config (`vite build`, output in `dist-screenkit/`), then
+[`bundle`](#screenkit-bundle). `--mode` defaults to `production`.
+
+## screenkit run
+
+```sh
+screenkit run macos [--size WxH] [--no-build] [--host <path>] [build options]
+```
+
+Builds, then runs `app.skpkg` in a ScreenKit window: the release path, exactly what a device runs.
+An entry module that throws or rejects is reported as such (the host exits 65). `--no-build` runs the
+existing package as it is.
+
+**Which host:** `--host <path>`, then `SCREENKIT_HOST`, then inside the ScreenKit repository the one
+CMake built (`runtime/build/macos/screenkit-host`).
+
+## screenkit doctor
+
+```sh
+screenkit doctor [--root <dir>] [--bundler <name>] [--host <path>]
+```
+
+Checks, in order: Node 20 or newer; the detected bundler and its adapter; for Vite, Vite 7 or 8,
+`@screenkit/vite-plugin`, `@vitejs/plugin-legacy` on the same major as Vite, `terser`, and that the
+ScreenKit config resolves with every plugin's config hooks run; the runtime version; the bytecode
+version the pinned `hermesc` emits; and that the host answers `--bytecode-version` with the same
+number. Each failure has a one-line fix. Exits 1 if anything would stop a build or a run.
+
+## screenkit bundle
+
+```sh
+screenkit bundle [dist] [--out <package>] [--spidermonkey[=source|lazy|eager]]
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `dist` | `dist-screenkit` | the finished Vite build to pack |
+| `dist` | `dist-screenkit` | the finished build to pack |
 | `--out <dir>` | `app.skpkg` | where to write the package |
 
-Packaging is a **separate process from the dev server**. It consumes a finished build and emits a
-package; it is not part of `vite dev`, does not run on file change, and never needs to be fast.
+`screenkit build` runs this for you. Packaging is a **separate process from the dev server**: it
+consumes a finished build and emits a package, it is not part of `screenkit dev`, and it never needs
+to be fast.
 
-## What it does
+### What it does
 
 1. Parses `index.html` for the polyfill and legacy entry `<script>`s — a manifest of entry points,
    never markup.
@@ -26,7 +131,7 @@ package; it is not part of `vite dev`, does not run on file change, and never ne
 5. Copies your assets — not `index.html`, not the chunks.
 6. Writes `manifest.json`.
 
-## The manifest
+### The manifest
 
 ```json
 {
@@ -41,7 +146,7 @@ package; it is not part of `vite dev`, does not run on file change, and never ne
 A `.skpkg` is a **directory**, not a zip. The package directory is the app's asset root, so
 `/fonts/…` resolves inside it.
 
-## The gate
+### The gate
 
 The host validates the manifest **before evaluating anything** from the package, and refuses it when:
 
@@ -53,7 +158,7 @@ The host validates the manifest **before evaluating anything** from the package,
 Each refusal is a logged error naming the manifest file — and both versions, for a version mismatch —
 and a failed launch, rather than a crash inside the engine.
 
-## When the entry itself fails
+### When the entry itself fails
 
 A package that passes the gate can still fail: its entry module can reject, which happens in a
 microtask after evaluation returns. That is reported with the entry name and the error, and the host
@@ -64,7 +169,7 @@ acts on it:
 
 A resolved entry logs `screenkit bundle: entry "<entry>" ready`.
 
-## Build failures worth recognising
+### Build failures worth recognising
 
 | Message | Cause |
 |---|---|
@@ -73,7 +178,3 @@ A resolved entry logs `screenkit bundle: entry "<entry>" ready`.
 | a named `System.register` | the packed loader cannot serve one |
 | a `hermesc` diagnostic against a chunk | code Hermes cannot compile |
 | a font without its MSDF atlas | the atlas was not written into the build |
-
-:::note
-`run`, `deploy` and `doctor` are listed as later work. `bundle` is the only subcommand today.
-:::

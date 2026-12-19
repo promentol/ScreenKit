@@ -62,7 +62,7 @@ export default defineConfig({
             { label: 'The environment contract', slug: 'reference/environment' },
             { label: '@screenkit/shaka', slug: 'reference/shaka' },
             { label: '@screenkit/vite-plugin', slug: 'reference/vite-plugin' },
-            { label: 'screenkit bundle', slug: 'reference/cli' },
+            { label: 'The screenkit CLI', slug: 'reference/cli' },
             { label: 'Targets and what runs where', slug: 'reference/targets' },
           ],
         },
