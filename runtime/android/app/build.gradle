@@ -283,7 +283,7 @@ def screenkitAssets = tasks.register('screenkitAssets', ScreenkitAssets) {
     // Through the getter: `prebuiltsManifest` alone would assign to the parsed
     // manifest above, which is a local of this script, not this task's property.
     getPrebuiltsManifest().set(new File(repoRoot, 'tools/prebuilts/manifest.json'))
-    packagerSources.from(fileTree(new File(repoRoot, 'packages/@screenkit')) {
+    packagerSources.from(fileTree(new File(repoRoot, 'packages')) {
         exclude '**/node_modules/**'
     })
     if (screenkitApp) {

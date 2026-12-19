@@ -2,7 +2,7 @@
 //
 // `__screenkit.media`, the handle API over media::MediaPlayer. HTMLMediaElement's
 // semantics -- readyState, the event order, play() promises -- and Shaka's are
-// JavaScript (runtime/js/dom-shim.js, packages/@screenkit/shaka); this file only
+// JavaScript (runtime/js/dom-shim.js, packages/shaka); this file only
 // moves calls one way and events the other, across the thread boundary.
 #include "Media.h"
 

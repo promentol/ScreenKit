@@ -30,7 +30,7 @@ import { fileURLToPath, pathToFileURL } from 'node:url'
 import screenkit from '../../vite-plugin/src/index.js'
 
 const BIN = fileURLToPath(new URL('../bin/screenkit.js', import.meta.url))
-const REPO = fileURLToPath(new URL('../../../../', import.meta.url))
+const REPO = fileURLToPath(new URL('../../../', import.meta.url))
 const HOST = process.env.SCREENKIT_HOST
 const VITE_APP = join(REPO, 'poc', 'blits-example-app')
 const VITE = join(VITE_APP, 'node_modules', 'vite', 'dist', 'node', 'index.js')
@@ -87,7 +87,7 @@ test('Hermes polyfills: a screenkit() build leaves only the gaps hermes-builtins
   assert.equal(status, 0, output)
   const missing = JSON.parse(line.slice(line.indexOf('hermes-builtins missing: ') + 'hermes-builtins missing: '.length))
 
-  const builtins = JSON.parse(readFileSync(join(REPO, 'packages', '@screenkit', 'vite-plugin', 'src', 'hermes-builtins.json'), 'utf8'))
+  const builtins = JSON.parse(readFileSync(join(REPO, 'packages', 'vite-plugin', 'src', 'hermes-builtins.json'), 'utf8'))
   const unpolyfillable = builtins.missing.filter((gap) => !gap.polyfill).map((gap) => gap.builtin).sort()
   assert.deepEqual(missing, unpolyfillable)
 })

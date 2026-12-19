@@ -19,7 +19,7 @@ import { fileURLToPath } from 'node:url';
 
 // The packer `screenkit bundle` uses, so the packed-entry packages below carry
 // the real wrapper -- a change to how it handles a rejected entry changes them.
-import { packScript, readLegacyLayout } from '../../packages/@screenkit/cli/src/pack.js';
+import { packScript, readLegacyLayout } from '../../packages/cli/src/pack.js';
 
 const [hermesc, outDir] = process.argv.slice(2);
 if (!hermesc || !outDir) {

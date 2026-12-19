@@ -12,7 +12,7 @@
 //
 // @screenkit/shaka is found, in order: from the app (it may depend on it
 // directly, "also importable directly"), from this plugin's own location, then
-// as this plugin's sibling in the monorepo (packages/@screenkit/shaka) -- this
+// as this plugin's sibling in the monorepo (packages/shaka) -- this
 // package is linked with `file:`, so its own location has no node_modules.
 
 import { existsSync } from 'node:fs'

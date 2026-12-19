@@ -26,7 +26,7 @@ import { packScript, readLegacyLayout } from '../src/pack.js'
 import { MAX_RUNTIME_VERSION, parseRuntimeVersion } from '../src/bundle.js'
 
 const BIN = fileURLToPath(new URL('../bin/screenkit.js', import.meta.url))
-const REPO = fileURLToPath(new URL('../../../../', import.meta.url))
+const REPO = fileURLToPath(new URL('../../../', import.meta.url))
 const RUNTIME_VERSION = Number(readFileSync(join(REPO, 'runtime/VERSION'), 'utf8').trim())
 const PINNED_BYTECODE = JSON.parse(readFileSync(join(REPO, 'tools/prebuilts/manifest.json'), 'utf8')).hermes
   .bytecodeVersion

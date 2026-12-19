@@ -10,8 +10,8 @@ import { fileURLToPath } from 'node:url'
 
 import { BundleError } from './errors.js'
 
-export const REPO_ROOT = fileURLToPath(new URL('../../../../', import.meta.url))
-const FETCH = fileURLToPath(new URL('../../../../tools/prebuilts/fetch.mjs', import.meta.url))
+export const REPO_ROOT = fileURLToPath(new URL('../../../', import.meta.url))
+const FETCH = fileURLToPath(new URL('../../../tools/prebuilts/fetch.mjs', import.meta.url))
 
 // -Xes6-block-scoping: a bare `hermesc -emit-binary` leaves ES6 block scoping
 // off, and the result loads, renders a first frame, then throws "undefined is

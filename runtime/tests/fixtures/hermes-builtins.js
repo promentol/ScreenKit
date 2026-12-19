@@ -2,7 +2,7 @@
 // way an app meets them: compiled to bytecode by the pinned hermesc.
 //
 // The hermes-builtins row compares the result with
-// packages/@screenkit/vite-plugin/src/hermes-builtins.json, the list the Vite
+// packages/vite-plugin/src/hermes-builtins.json, the list the Vite
 // plugin polyfills from. Completion value: the missing names, sorted, one per
 // line.
 

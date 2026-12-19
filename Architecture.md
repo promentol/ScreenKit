@@ -817,7 +817,7 @@ ScreenKit/
 │   ├── js/                         # the DOM shim — the browser, in JavaScript
 │   └── tests/
 │
-├── packages/@screenkit/            # the published surface
+├── packages/            # the published surface
 │   ├── vite-plugin/                # primary dev-facing surface
 │   ├── cli/                        # bundle · (run · deploy · doctor planned)
 │   ├── shaka/                      # Shaka Player 5's API over the platform players

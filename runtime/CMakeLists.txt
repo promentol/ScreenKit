@@ -484,14 +484,14 @@ add_custom_target(screenkit-dom-shim ALL DEPENDS "${SCREENKIT_DOM_SHIM_HBC}")
 endif()
 
 # ---- @screenkit/shaka, for the media rows ------------------------------------
-# The Shaka-shaped player (packages/@screenkit/shaka) is app code, bundled by an
+# The Shaka-shaped player (packages/shaka) is app code, bundled by an
 # app's own build; the media rows load it the way the suite loads the prelude:
 # compiled by the pinned hermesc beside the host, so a syntax error fails the
 # build. tests/ShakaScript.cmake turns the module into a script. Only where the
 # suite is built (see the tests section below): not for tvOS.
 if(SCREENKIT_BUILD_TESTS AND ((APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "tvOS") OR ANDROID
                               OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
-  set(SCREENKIT_SHAKA_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../packages/@screenkit/shaka/src/index.js")
+  set(SCREENKIT_SHAKA_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../packages/shaka/src/index.js")
   set(SCREENKIT_SHAKA_SCRIPT "${CMAKE_BINARY_DIR}/shaka-script.js")
   set(SCREENKIT_SHAKA_HBC "${CMAKE_BINARY_DIR}/shaka.hbc")
   add_custom_command(

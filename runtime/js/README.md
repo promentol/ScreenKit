@@ -691,7 +691,7 @@ between videos, `z-index` then document order decide. The Blits example sets `z-
 ### The Shaka layer: @screenkit/shaka
 
 Real Shaka Player cannot run here: it feeds MediaSource Extensions, and there are none. So
-`packages/@screenkit/shaka` is a player whose API mirrors **Shaka Player 5**'s over the element's
+`packages/shaka` is a player whose API mirrors **Shaka Player 5**'s over the element's
 controller, `video[Symbol.for('screenkit.media')]`, and **`@screenkit/vite-plugin` resolves
 `shaka-player`** -- and every subpath of it -- **to it**, so Shaka code builds and runs unmodified
 (the Blits `PlayerManager.js`). It is also importable directly.

@@ -28,7 +28,7 @@ if(ANDROID)
     # Both are replaced at run time by the device paths android.sh pushes to.
     SCREENKIT_DOM_SHIM_HBC="${SCREENKIT_DOM_SHIM_HBC}"
     SCREENKIT_NET_FIXTURE_DIR="net-fixture"
-    SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/@screenkit/vite-plugin/src/hermes-builtins.json")
+    SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/vite-plugin/src/hermes-builtins.json")
   # The prelude the rows evaluate, compiled by the same pinned hermesc the host's
   # is, and the Shaka-shaped player the media rows drive; android.sh pushes both.
   add_dependencies(screenkit-net-tests screenkit-dom-shim screenkit-shaka-script)
@@ -61,7 +61,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Both are replaced at run time by the device paths pi.sh test pushes to.
     SCREENKIT_DOM_SHIM_HBC="${SCREENKIT_DOM_SHIM_HBC}"
     SCREENKIT_NET_FIXTURE_DIR="net-fixture"
-    SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/@screenkit/vite-plugin/src/hermes-builtins.json")
+    SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/vite-plugin/src/hermes-builtins.json")
   # libhermesvm.so sits beside the binary on the device, as it does for the host.
   set_target_properties(screenkit-net-tests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
@@ -98,8 +98,8 @@ set(FIXTURE_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/triangle.js"
   "${CMAKE_CURRENT_SOURCE_DIR}/make-fixtures.mjs"
   # The packed-entry packages are packed by the CLI's own packer.
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/@screenkit/cli/src/pack.js"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/@screenkit/cli/src/errors.js"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/cli/src/pack.js"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/cli/src/errors.js"
   # The fixture packages carry runtimeVersion, read from here.
   "${SCREENKIT_RUNTIME_VERSION_FILE}")
 
@@ -169,7 +169,7 @@ target_compile_definitions(screenkit-runtime-tests PRIVATE
   SCREENKIT_NET_FIXTURE_DIR="${SCREENKIT_NET_FIXTURE_DIR}"
   # The ES built-ins the pinned Hermes lacks, as @screenkit/vite-plugin records
   # them for its polyfills. hermes-builtins holds the engine to that list.
-  SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/@screenkit/vite-plugin/src/hermes-builtins.json")
+  SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/vite-plugin/src/hermes-builtins.json")
 set_target_properties(screenkit-runtime-tests PROPERTIES
   BUILD_RPATH   "${HERMES_RPATH}"
   INSTALL_RPATH "${HERMES_RPATH}")
@@ -677,7 +677,7 @@ if(TARGET screenkit-host)
   # pass this host's gate and run. Without it, a manifest the CLI and the host
   # disagree about stays green on both sides.
   add_test(NAME cli-bundle
-           COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_SOURCE_DIR}/../packages/@screenkit/cli/test")
+           COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_SOURCE_DIR}/../packages/cli/test")
   set_tests_properties(cli-bundle PROPERTIES TIMEOUT 300
     ENVIRONMENT "${SCREENKIT_TEST_ENV};SCREENKIT_HOST=$<TARGET_FILE:screenkit-host>")
 endif()
@@ -690,5 +690,5 @@ add_test(NAME dom-shim-names
 # The Vite plugin's own suite: plugin order, the forced output shape, the
 # duplicate-legacy check, where plugin-legacy is found, and the Lightning fixes.
 add_test(NAME vite-plugin
-         COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_SOURCE_DIR}/../packages/@screenkit/vite-plugin/test")
+         COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_SOURCE_DIR}/../packages/vite-plugin/test")
 set_tests_properties(vite-plugin PROPERTIES TIMEOUT 120)

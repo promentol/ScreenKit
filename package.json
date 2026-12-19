@@ -11,7 +11,7 @@
   "workspaces": [
     "apps/*",
     "examples/*",
-    "packages/@screenkit/*",
+    "packages/*",
     "tools/dom-usage"
   ],
   "scripts": {

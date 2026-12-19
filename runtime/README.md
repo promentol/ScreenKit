@@ -366,7 +366,7 @@ UBSan still halt the run.
 ## Media: the platform's own player behind one seam
 
 `<video>` (the DOM shim, see `js/README.md` "Video") and the Shaka-shaped player
-above it (`packages/@screenkit/shaka`) sit on `__screenkit.media`, a narrow handle
+above it (`packages/shaka`) sit on `__screenkit.media`, a narrow handle
 API in `core/src/bindings/Media.cpp`, over `core/src/media/`. It is networking's
 shape, deliberately:
 
@@ -461,8 +461,8 @@ system, so both run everywhere. `leaks-media-shutdown` runs a shutdown
 mid-playback under leaks(1). The same rows run on the Android emulator
 (`android.sh test`) and the Pi (`pi.sh test`). The JS player has a suite of its
 own, for what the rows cannot see -- the configuration merge, Shaka's error codes
-and the networking engine's retries: `cd packages/@screenkit/shaka && npm test`,
-beside `cd packages/@screenkit/vite-plugin && npm test` for the `shaka-player`
+and the networking engine's retries: `cd packages/shaka && npm test`,
+beside `cd packages/vite-plugin && npm test` for the `shaka-player`
 resolution.
 
 ## Instances: one `<iframe>`, one runtime
