@@ -60,7 +60,8 @@ import { shakaOnScreenKit } from './shaka.js'
 export { BLITS_CONTAIN_FIT, blitsFitsTheDrawable, hermesBitExactQuadCopy, lightningOnScreenKit } from './lightning.js'
 export { resolveScreenkitShaka, SHAKA_IMPORT, shakaOnScreenKit } from './shaka.js'
 export { loadAppConfig } from './config.js'
-export { ENVIRONMENT, ROUTES, entryFromHtml, lowerForHermes, runnerScript, screenkitDev } from './dev.js'
+export { ENVIRONMENT, ROUTES, createLobby, entryFromHtml, formatDeviceLog, lowerForHermes, runnerScript, screenkitDev } from './dev.js'
+export { DEV_PROTOCOL, SERVICE_TYPE, advertise, describeService, lanAddress } from './discovery.js'
 
 export const DEFAULT_OUT_DIR = 'dist-screenkit'
 
@@ -82,10 +83,11 @@ const LEGACY_OPTIONS = Object.freeze({
 })
 
 /**
- * @param {{ root?: string, outDir?: string }} [options]
+ * @param {{ root?: string, outDir?: string, discovery?: boolean }} [options]
  *   root   -- where to resolve @vitejs/plugin-legacy from; see the header.
  *   outDir -- the build output, if not dist-screenkit. `screenkit bundle` then
  *             needs the same directory: `screenkit bundle <outDir>`.
+ *   discovery -- false to not advertise `vite dev` to ScreenKit Go on the LAN.
  */
 export default function screenkit(options = {}) {
   const outDir = options.outDir ?? DEFAULT_OUT_DIR
@@ -115,7 +117,7 @@ export default function screenkit(options = {}) {
       },
     },
     // `vite dev`: the environment a ScreenKit window runs the app from (dev.js).
-    ...screenkitDev(),
+    ...screenkitDev({ discovery: options.discovery }),
     // Vite flattens a promise inside `plugins`, which is what lets the app's own
     // copy be imported lazily from a synchronous factory.
     loadLegacy(legacyRoots(options.root)).then((legacy) =>

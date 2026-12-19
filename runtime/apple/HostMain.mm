@@ -31,6 +31,9 @@
 #include "../host/Host.h"
 #include "media/MediaPlayer.h"
 #include "PlatformLog.h"
+#if SCREENKIT_DEV_CLIENT
+#include "Discovery.h"
+#endif
 
 #if TARGET_OS_OSX
 #import <AppKit/AppKit.h>
@@ -398,11 +401,13 @@ int main(int argc, char* argv[]) {
         "       screenkit-host --window [--size WxH] <app.skpkg|bundle.hbc|bundle.js>\n"
 #if SCREENKIT_DEV_CLIENT
         "       screenkit-host --window [--size WxH] --dev <dev server URL>\n"
+        "       screenkit-host --window [--size WxH] --go [--launcher <launcher.skpkg>] [--dev <URL>]\n"
 #endif
         "       screenkit-host --bytecode-version\n";
     if (argc >= 2 && std::strcmp(argv[1], "--window") == 0) {
       WindowOptions options;
       const char* path = nullptr;
+      bool go = false;  // ScreenKit Go: start in the launcher
       for (int i = 2; i < argc; ++i) {
         if (std::strcmp(argv[i], "--size") == 0 && i + 1 < argc) {
           if (!parseSize(argv[++i], options.width, options.height)) {
@@ -413,6 +418,11 @@ int main(int argc, char* argv[]) {
 #if SCREENKIT_DEV_CLIENT
         } else if (std::strcmp(argv[i], "--dev") == 0 && i + 1 < argc) {
           options.devServer = argv[++i];
+        } else if (std::strcmp(argv[i], "--go") == 0) {
+          go = true;
+        } else if (std::strcmp(argv[i], "--launcher") == 0 && i + 1 < argc) {
+          go = true;
+          options.launcherPath = argv[++i];
 #endif
         } else if (argv[i][0] != '-' && path == nullptr) {
           path = argv[i];
@@ -425,17 +435,35 @@ int main(int argc, char* argv[]) {
       // server; a package or bundle beside it would be a second app.
       std::string launch = path != nullptr ? path : "";
 #if SCREENKIT_DEV_CLIENT
-      if (!options.devServer.empty()) {
+      if (!options.devServer.empty() || go) {
         if (path != nullptr) {
-          std::fprintf(stderr, "--dev runs the app from the dev server; give no package or bundle with it\n");
+          std::fprintf(stderr, "--dev and --go run apps from dev servers; give no package or bundle with them\n");
           return kUsage;
         }
-        launch = besideHost(@"dev-client", @"hbc");
-        if (launch.empty()) {
+        options.devClientPath = besideHost(@"dev-client", @"hbc");
+        if (options.devClientPath.empty()) {
           std::fprintf(stderr, "the development client (dev-client.hbc) is not beside this binary\n");
           return kRuntimeFailed;
         }
-        options.title = "ScreenKit (dev)";
+        if (go && options.launcherPath.empty()) {
+          options.launcherPath = besideHost(@"launcher", @"skpkg");
+          if (options.launcherPath.empty()) {
+            std::fprintf(stderr,
+                         "the ScreenKit Go launcher (launcher.skpkg) is not beside this binary; build "
+                         "apps/screenkit-go/launcher or pass --launcher <launcher.skpkg>\n");
+            return kRuntimeFailed;
+          }
+        }
+        // runWindowed picks the launcher or the dev client per session.
+        launch = options.devClientPath;
+        options.title = go ? "ScreenKit Go" : "ScreenKit (dev)";
+        options.device = screenkit::apple::currentDevice();
+      }
+      // The launcher lists what this finds, for as long as the window is open.
+      std::unique_ptr<screenkit::apple::BonjourBrowser> browser;
+      if (go) {
+        options.devServers = std::make_shared<screenkit::ServerDirectory>();
+        browser = std::make_unique<screenkit::apple::BonjourBrowser>(options.devServers);
       }
 #endif
       if (launch.empty()) {

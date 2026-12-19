@@ -351,7 +351,7 @@ set(SCREENKIT_TEST_CASES
 
 # The development client's bindings (bindings/Dev.h), where the build has them.
 if(SCREENKIT_DEV_CLIENT)
-  list(APPEND SCREENKIT_TEST_CASES dev-bindings dev-absent dev-location)
+  list(APPEND SCREENKIT_TEST_CASES dev-bindings dev-absent dev-location dev-open-home)
 endif()
 
 foreach(case IN LISTS SCREENKIT_TEST_CASES)

@@ -90,7 +90,9 @@ export function init({ root, bundler, force = false }) {
 
 /** True when git already ignores `entry` here (a parent .gitignore, a global one). */
 function gitIgnores(root, entry) {
-  const probe = spawnSync('git', ['check-ignore', '-q', '--no-index', entry.replace(/\/$/, '')], { cwd: root })
+  // As written: `dist-screenkit/` with its slash, so a directory pattern matches
+  // an output that has not been built yet.
+  const probe = spawnSync('git', ['check-ignore', '-q', '--no-index', entry], { cwd: root })
   return probe.status === 0
 }
 

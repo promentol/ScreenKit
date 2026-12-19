@@ -3,6 +3,10 @@
 # launch anything else.
 
 set(_host_sources HostMain.mm PlatformLog.mm ../host/Host.cpp ../host/FramePacing.cpp)
+# ScreenKit Go's LAN browser, with the development client.
+if(SCREENKIT_DEV_CLIENT)
+  list(APPEND _host_sources Discovery.mm)
+endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
   list(APPEND _host_sources RemotePresses.mm)

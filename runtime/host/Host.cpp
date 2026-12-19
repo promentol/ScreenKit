@@ -483,14 +483,11 @@ bool parseSize(const char* text, int& width, int& height) {
 /// thread, where AppKit requires it and Wayland expects it.
 namespace {
 
-/// How one session of the windowed loop ended.
-enum class SessionEnd { Quit, Restart };
-
 /// One runtime in the open window: created, given graphics, the prelude and the
-/// app, run until the window closes, the app fails, or -- in development -- a
-/// restart is asked for; then torn down to the window. `state.exitCode` says how
-/// it went.
-SessionEnd runSession(WindowState& state, const std::string& path, const WindowOptions& options,
+/// app, run until the window closes, the app fails, or -- in development -- JS
+/// asks for another session; then torn down to the window. Returns that request,
+/// or nothing to quit. `state.exitCode` says how it went.
+std::optional<LaunchRequest> runSession(WindowState& state, const std::string& path, const WindowOptions& options,
                       const WindowPlatform& platform, const std::shared_ptr<DevSession>& dev) {
   RuntimeConfig config;
   config.name = kTag;
@@ -503,7 +500,7 @@ SessionEnd runSession(WindowState& state, const std::string& path, const WindowO
   state.runtime = Runtime::create(config);
   if (!state.runtime) {
     state.exitCode = kRuntimeFailed;
-    return SessionEnd::Quit;
+    return std::nullopt;
   }
   state.input = std::make_unique<InputRouter>(state.runtime);
   state.viewport = std::make_unique<ViewportEvents>(state.runtime);
@@ -531,7 +528,7 @@ SessionEnd runSession(WindowState& state, const std::string& path, const WindowO
     log(LogLevel::Error, kTag, error);
     state.exitCode = kBundleFailed;
     teardown();
-    return SessionEnd::Quit;
+    return std::nullopt;
   }
 
   // Set after every present to whether the frame swapped; see the frame
@@ -541,7 +538,7 @@ SessionEnd runSession(WindowState& state, const std::string& path, const WindowO
     log(LogLevel::Error, kTag, error);
     state.exitCode = kGraphicsFailed;
     teardown();
-    return SessionEnd::Quit;
+    return std::nullopt;
   }
 
   // After the graphics bootstrap, before the app bundle. Fatal on failure: a
@@ -551,7 +548,7 @@ SessionEnd runSession(WindowState& state, const std::string& path, const WindowO
     log(LogLevel::Error, kTag, error);
     state.exitCode = kRuntimeFailed;
     teardown();
-    return SessionEnd::Quit;
+    return std::nullopt;
   }
 
   log(LogLevel::Log, kTag, engine::description() + ", loading " + target.bundle);
@@ -589,8 +586,10 @@ SessionEnd runSession(WindowState& state, const std::string& path, const WindowO
   const double frameIntervalMs = pacingOff ? 0.0 : displayFrameIntervalMs(state.window);
   if (pacingOff) log(LogLevel::Log, kTag, "frame pacing off (SCREENKIT_FRAME_PACING=0)");
   double nextFrameMs = static_cast<double>(SDL_GetTicksNS()) / 1.0e6;
-  bool running = result.ok;
-  SessionEnd end = SessionEnd::Quit;
+  // A dev client that failed to evaluate still leaves the window to switch from;
+  // anything else that failed ends the run.
+  bool running = result.ok || dev != nullptr;
+  std::optional<LaunchRequest> next;
   while (running) {
     SDL_Event event;
     // A frame that painted is already paced by the display, so it keeps the loop
@@ -642,10 +641,7 @@ SessionEnd runSession(WindowState& state, const std::string& path, const WindowO
     }
     if (!running) break;
 
-    if (dev && dev->takeRestartRequest()) {
-      end = SessionEnd::Restart;
-      break;
-    }
+    if (dev && (next = dev->takeRequest())) break;
     // A failure the app reported ends the run, whatever it still has scheduled.
     if (appFailed(state.runtime)) {
       state.exitCode = kBundleFailed;
@@ -678,11 +674,11 @@ SessionEnd runSession(WindowState& state, const std::string& path, const WindowO
   }
   // A quit or close polled in the same iteration the report landed breaks the
   // loop before the check above; the failure still decides the exit status.
-  if (end == SessionEnd::Quit && state.exitCode == kOk && appFailed(state.runtime)) {
+  if (!next && state.exitCode == kOk && appFailed(state.runtime)) {
     state.exitCode = kBundleFailed;
   }
   teardown();
-  return end;
+  return next;
 }
 
 }  // namespace
@@ -698,12 +694,17 @@ int runWindowed(const std::string& path, const WindowOptions& options, const Win
   }
 
   // Development: one session for the whole run, so what it caches outlives each
-  // runtime. Without a dev server there is none, and no runtime gets
-  // `__screenkit.dev`.
+  // runtime. Without a dev server or a launcher there is none, and no runtime
+  // gets `__screenkit.dev`.
+  const bool go = !options.launcherPath.empty();
   std::shared_ptr<DevSession> dev;
-  if (!options.devServer.empty()) {
-    dev = std::make_shared<DevSession>(options.devServer);
-    log(LogLevel::Log, kTag, "development: " + options.devServer + " (Cmd+R reloads)");
+  if (!options.devServer.empty() || go) {
+    dev = std::make_shared<DevSession>(options.devServer, go);
+    dev->setDirectory(options.devServers);
+    dev->setDevice(options.device);
+    log(LogLevel::Log, kTag,
+        std::string("development: ") + (options.devServer.empty() ? "ScreenKit Go launcher" : options.devServer) +
+            " (Cmd+R reloads)");
   }
 
   WindowState state;
@@ -715,12 +716,37 @@ int runWindowed(const std::string& path, const WindowOptions& options, const Win
     return kGraphicsFailed;
   }
 
-  // A restart is a fresh runtime in the same window: nothing of the last one --
-  // listeners, timers, GL objects, singletons -- survives into the next.
-  unsigned restarts = 0;
-  while (runSession(state, path, options, platform, dev) == SessionEnd::Restart) {
+  // What each session runs: the app itself, or in development the launcher or
+  // the dev client. A switch is a fresh runtime in the same window: nothing of
+  // the last one -- listeners, timers, GL objects, singletons -- survives.
+  LaunchRequest current{dev && options.devServer.empty() ? LaunchRequest::Kind::Launcher : LaunchRequest::Kind::Dev,
+                        options.devServer};
+  unsigned switches = 0;
+  for (;;) {
+    std::string target = path;
+    if (dev) {
+      if (current.kind == LaunchRequest::Kind::Launcher) {
+        dev->setServerUrl(std::string());
+        target = options.launcherPath;
+      } else {
+        target = options.devClientPath;
+      }
+    }
+    std::optional<LaunchRequest> next = runSession(state, target, options, platform, dev);
+    if (!next) break;
     state.exitCode = kOk;
-    log(LogLevel::Log, kTag, "development: restart " + std::to_string(++restarts));
+    if (next->kind == LaunchRequest::Kind::Dev) {
+      // Another server's modules are not this one's.
+      if (next->url != dev->serverUrl()) dev->clearCache();
+      dev->setServerUrl(next->url);
+      current = *next;
+    } else if (next->kind == LaunchRequest::Kind::Launcher) {
+      current = *next;
+    }
+    const char* what = current.kind == LaunchRequest::Kind::Launcher ? "launcher" : current.url.c_str();
+    log(LogLevel::Log, kTag,
+        std::string("development: ") + (next->kind == LaunchRequest::Kind::Restart ? "restart " : "switch ") +
+            std::to_string(++switches) + " -> " + what);
   }
 
   closeWindow(state, platform);

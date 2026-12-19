@@ -26,6 +26,8 @@ import { createRequire } from 'node:module'
 import { join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { DEV_PROTOCOL, advertise } from './discovery.js'
+
 export const ENVIRONMENT = 'screenkit'
 export const ROUTES = Object.freeze({
   client: '/@screenkit/client.json',
@@ -33,6 +35,7 @@ export const ROUTES = Object.freeze({
   invoke: '/@screenkit/invoke',
   events: '/@screenkit/events',
   send: '/@screenkit/send',
+  lobby: '/@screenkit/lobby',
 })
 
 // What the pinned Hermes cannot run, and nothing else: async generators,
@@ -158,11 +161,53 @@ export async function lowerForHermes(code, id, format) {
   return { code: result.code, map: result.map || null }
 }
 
-/** @returns {import('vite').Plugin[]} */
-export function screenkitDev() {
+/**
+ * The ScreenKit Go devices connected to this server's lobby. A device is listed
+ * while its stream is open; `open` and `reload` are pushed down that stream.
+ */
+export function createLobby() {
+  const devices = new Map()
+  let next = 1
+  return {
+    join(res, { id, name, platform }) {
+      const key = id || `device-${next++}`
+      devices.get(key)?.res.end()
+      devices.set(key, { id: key, name: name || key, platform: platform || 'unknown', res, since: Date.now() })
+      res.on('close', () => {
+        if (devices.get(key)?.res === res) devices.delete(key)
+      })
+      return key
+    },
+    list() {
+      return [...devices.values()].map(({ id, name, platform, since }) => ({ id, name, platform, since }))
+    },
+    push(id, message) {
+      const device = devices.get(id)
+      if (!device) return false
+      device.res.write(`data: ${JSON.stringify(message)}\n\n`)
+      return true
+    },
+    broadcast(message) {
+      for (const id of devices.keys()) this.push(id, message)
+      return devices.size
+    },
+  }
+}
+
+/** A device log line as the terminal shows it. */
+export function formatDeviceLog({ device, level, text }) {
+  return `[${device || 'device'}] ${level && level !== 'log' ? `${level}: ` : ''}${text}`
+}
+
+/**
+ * @param {{ discovery?: boolean }} [options]
+ * @returns {import('vite').Plugin[]}
+ */
+export function screenkitDev(options = {}) {
   let vite
   let resolved
   const channel = createSseHotChannel()
+  const lobby = createLobby()
 
   const environment = {
     name: 'screenkit:dev-environment',
@@ -213,6 +258,30 @@ export function screenkitDev() {
       resolved = config
     },
     configureServer(server) {
+      // What `screenkit dev` drives: the devices in the lobby, and pushing the
+      // app to one. The URL a device opens is the LAN one it found us by.
+      server.screenkit = {
+        devices: () => lobby.list(),
+        open: (id, url) => lobby.push(id, { type: 'open', url }),
+        reloadAll: () => {
+          channel.send({ type: 'full-reload' })
+          return lobby.broadcast({ type: 'reload' })
+        },
+      }
+      // Device console output, forwarded by a ScreenKit Go client.
+      channel.on('screenkit:log', (data) => {
+        for (const line of data?.lines ?? []) {
+          const text = formatDeviceLog({ device: data.device, level: line.level, text: line.text })
+          if (line.level === 'error') server.config.logger.error(text)
+          else if (line.level === 'warn') server.config.logger.warn(text)
+          else server.config.logger.info(text)
+        }
+      })
+      if (options.discovery !== false) {
+        advertise(server, { viteVersion: vite.version }).catch((err) =>
+          server.config.logger.warn(`[screenkit] LAN discovery is off: ${err.message}`),
+        )
+      }
       server.middlewares.use(async (req, res, next) => {
         const path = req.url?.split('?')[0]
         try {
@@ -220,7 +289,7 @@ export function screenkitDev() {
             const html = readFileSync(join(resolved.root, 'index.html'), 'utf8')
             const entry = entryFromHtml(html)
             if (!entry) return sendJson(res, 500, { error: 'index.html has no <script type="module" src>' })
-            return sendJson(res, 200, { entry, runner: ROUTES.runner, invoke: ROUTES.invoke, events: ROUTES.events, send: ROUTES.send })
+            return sendJson(res, 200, { entry, runner: ROUTES.runner, invoke: ROUTES.invoke, events: ROUTES.events, send: ROUTES.send, protocol: DEV_PROTOCOL })
           }
           if (req.method === 'GET' && path === ROUTES.runner) {
             // The app's own Vite's runner, never one of ours: it has to speak
@@ -238,6 +307,18 @@ export function screenkitDev() {
           if (req.method === 'POST' && path === ROUTES.send) {
             channel.receive(await readBody(req))
             return sendJson(res, 200, { ok: true })
+          }
+          if (req.method === 'GET' && path === ROUTES.lobby) {
+            const query = new URL(req.url, 'http://lobby').searchParams
+            res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })
+            res.write(': screenkit lobby\n\n')
+            const id = lobby.join(res, {
+              id: query.get('device'),
+              name: query.get('name'),
+              platform: query.get('platform'),
+            })
+            server.config.logger.info(`[screenkit] ScreenKit Go connected: ${query.get('name') || id}`)
+            return undefined
           }
           if (req.method === 'GET' && path === ROUTES.events) {
             res.writeHead(200, { 'content-type': 'text/event-stream', 'cache-control': 'no-cache', connection: 'keep-alive' })

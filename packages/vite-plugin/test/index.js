@@ -3,3 +3,4 @@
 import './plugin.test.js'
 import './config.test.js'
 import './dev.test.js'
+import './discovery.test.js'

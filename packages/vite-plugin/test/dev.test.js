@@ -108,7 +108,7 @@ describe('a dev server with screenkit()', () => {
       root: app,
       configFile: false,
       logLevel: 'silent',
-      plugins: [screenkit({ root: app })],
+      plugins: [screenkit({ root: app, discovery: false })],
       server: { port: 0, host: '127.0.0.1' },
     })
     await server.listen()

@@ -25,7 +25,43 @@ jsi::Function hostFunction(jsi::Runtime& rt, const char* name, unsigned params, 
 
 void installDev(jsi::Runtime& runtime, std::shared_ptr<DevSession> session) {
   jsi::Object dev(runtime);
-  dev.setProperty(runtime, "serverUrl", jsi::String::createFromUtf8(runtime, session->serverUrl()));
+  // Only a runtime run against a dev server has one: the launcher is a package,
+  // and its document keeps the package's own address.
+  const std::string serverUrl = session->serverUrl();
+  if (!serverUrl.empty()) {
+    dev.setProperty(runtime, "serverUrl", jsi::String::createFromUtf8(runtime, serverUrl));
+  }
+  dev.setProperty(runtime, "hasLauncher", session->hasLauncher());
+
+  jsi::Object device(runtime);
+  device.setProperty(runtime, "id", jsi::String::createFromUtf8(runtime, session->device().id));
+  device.setProperty(runtime, "name", jsi::String::createFromUtf8(runtime, session->device().name));
+  device.setProperty(runtime, "platform", jsi::String::createFromUtf8(runtime, session->device().platform));
+  dev.setProperty(runtime, "device", device);
+
+  // The dev servers found on the LAN, now: [{ name, url, host, port, txt }].
+  // A snapshot -- the launcher asks again to see changes.
+  dev.setProperty(runtime, "servers",
+      hostFunction(runtime, "servers", 0,
+          [session](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+            std::vector<DevServer> found;
+            if (session->directory()) found = session->directory()->list();
+            jsi::Array out(rt, found.size());
+            for (size_t i = 0; i < found.size(); ++i) {
+              jsi::Object server(rt);
+              server.setProperty(rt, "name", jsi::String::createFromUtf8(rt, found[i].name));
+              server.setProperty(rt, "url", jsi::String::createFromUtf8(rt, found[i].url));
+              server.setProperty(rt, "host", jsi::String::createFromUtf8(rt, found[i].host));
+              server.setProperty(rt, "port", found[i].port);
+              jsi::Object txt(rt);
+              for (const auto& [key, value] : found[i].txt) {
+                txt.setProperty(rt, key.c_str(), jsi::String::createFromUtf8(rt, value));
+              }
+              server.setProperty(rt, "txt", txt);
+              out.setValueAtIndex(rt, i, server);
+            }
+            return out;
+          }));
 
   // Re-entrant on the JS thread: the source is prepared and run now, inside the
   // caller's task, and its completion value comes back -- a function expression
@@ -45,6 +81,30 @@ void installDev(jsi::Runtime& runtime, std::shared_ptr<DevSession> session) {
       hostFunction(runtime, "restart", 0,
           [session](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
             session->requestRestart();
+            return jsi::Value::undefined();
+          }));
+
+  // Run another dev server in place of this runtime: what the launcher does
+  // when one is picked, and what a push from `screenkit dev` asks for.
+  dev.setProperty(runtime, "open",
+      hostFunction(runtime, "open", 1,
+          [session](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args, size_t count) -> jsi::Value {
+            std::string url = stringArg(rt, args, count, 0, "open");
+            if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) {
+              throw jsi::JSError(rt, "__screenkit.dev.open takes an http(s) dev server URL, not \"" + url + "\"");
+            }
+            session->request({LaunchRequest::Kind::Dev, std::move(url)});
+            return jsi::Value::undefined();
+          }));
+
+  // Back to ScreenKit Go's launcher.
+  dev.setProperty(runtime, "home",
+      hostFunction(runtime, "home", 0,
+          [session](jsi::Runtime& rt, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
+            if (!session->hasLauncher()) {
+              throw jsi::JSError(rt, "__screenkit.dev.home: this host was started without a launcher");
+            }
+            session->request({LaunchRequest::Kind::Launcher, {}});
             return jsi::Value::undefined();
           }));
 

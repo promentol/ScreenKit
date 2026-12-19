@@ -10256,10 +10256,27 @@ void devBindings() {
   CHECK(bad.ok);
   CHECK(bad.value.find("broken.js") != std::string::npos);
 
-  CHECK(!session->takeRestartRequest());
+  CHECK(!session->takeRequest());
   CHECK(first->evaluateSource("__screenkit.dev.restart()", "restart.js").ok);
-  CHECK(session->takeRestartRequest());
-  CHECK(!session->takeRestartRequest());
+  auto restart = session->takeRequest();
+  CHECK(restart && restart->kind == screenkit::LaunchRequest::Kind::Restart);
+  CHECK(!session->takeRequest());
+
+  // open() asks for another server; a non-http URL is refused. home() without a
+  // launcher is refused, and there is nothing to ask for.
+  CHECK(first->evaluateSource("__screenkit.dev.open('http://10.0.0.2:5180/')", "open.js").ok);
+  auto opened = session->takeRequest();
+  CHECK(opened && opened->kind == screenkit::LaunchRequest::Kind::Dev);
+  CHECK(opened && opened->url == "http://10.0.0.2:5180/");
+  auto refused = first->evaluateSource(
+      "var r = [];"
+      "try { __screenkit.dev.open('file:///etc/passwd'); } catch (e) { r.push('open refused'); }"
+      "try { __screenkit.dev.home(); } catch (e) { r.push('home refused'); }"
+      "r.join(',') + '|' + __screenkit.dev.hasLauncher",
+      "refused.js");
+  CHECK(refused.ok);
+  CHECK_EQ(refused.value, std::string("open refused,home refused|false"));
+  CHECK(!session->takeRequest());
 
   CHECK(first->evaluateSource("__screenkit.dev.cache('module:/src/a.js', '{\"code\":\"x\"}');"
                               "__screenkit.dev.cache('module:/src/b.js', 'b')", "cache.js").ok);
@@ -10274,6 +10291,23 @@ void devBindings() {
       "kept.js");
   CHECK(kept.ok);
   CHECK_EQ(kept.value, std::string("{\"code\":\"x\"}|undefined"));
+}
+
+/// ScreenKit Go's launcher: a session with a launcher and no server. The
+/// launcher's document keeps the package address (no serverUrl), and home()
+/// reaches the host.
+void devOpenHome() {
+  auto session = std::make_shared<screenkit::DevSession>(std::string(), /*hasLauncher=*/true);
+  auto runtime = screenkit::Runtime::create(devConfig(session));
+  CHECK(runtime != nullptr);
+  if (!runtime || !installDomShim(runtime)) return;
+  auto launcher = runtime->evaluateSource(
+      "typeof __screenkit.dev.serverUrl + '|' + __screenkit.dev.hasLauncher + '|' + location.origin", "launcher.js");
+  CHECK(launcher.ok);
+  CHECK_EQ(launcher.value, std::string("undefined|true|screenkit://"));
+  CHECK(runtime->evaluateSource("__screenkit.dev.home()", "home.js").ok);
+  auto home = session->takeRequest();
+  CHECK(home && home->kind == screenkit::LaunchRequest::Kind::Launcher);
 }
 
 /// A runtime without a session -- every release run -- has no `__screenkit.dev`
@@ -10332,6 +10366,7 @@ const std::map<std::string, std::function<void()>>& cases() {
       {"dev-bindings", devBindings},
       {"dev-absent", devAbsent},
       {"dev-location", devLocation},
+      {"dev-open-home", devOpenHome},
 #endif
       {"timers-cancel", timersCancel},
       {"timers-freeze", timersFreeze},

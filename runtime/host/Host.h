@@ -113,10 +113,20 @@ struct WindowOptions {
   bool quitOnGuide = false;
   std::string domShimPath;
   /// Development (screenkit/Dev.h): the dev server to run the app from, e.g.
-  /// "http://localhost:5173/". Set, the host runs `path` -- the development
-  /// client -- with a DevSession, and a restart it asks for is a fresh runtime
-  /// in the same window; Cmd+R asks for one too. Empty: an ordinary run.
+  /// "http://localhost:5173/". Set, or with a launcher, the host runs sessions
+  /// with a DevSession: each one a runtime in the same window, switched when JS
+  /// asks (restart, open another server, home); Cmd+R restarts. Neither set: an
+  /// ordinary run of `path`.
   std::string devServer;
+  /// The development client (dev-client.hbc) a dev session runs.
+  std::string devClientPath;
+  /// ScreenKit Go: the launcher package (launcher.skpkg). Set, the host starts
+  /// in the launcher unless `devServer` names a server, and `home()` returns to it.
+  std::string launcherPath;
+  /// What the platform's LAN browser finds, for the launcher; and who this
+  /// device is. Only read in development.
+  std::shared_ptr<ServerDirectory> devServers;
+  DeviceInfo device;
 };
 
 /// "640x480" as a width and a height, each 1 to 16384. False for anything else.

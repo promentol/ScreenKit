@@ -149,6 +149,19 @@ describe('init', () => {
     assert.match(readFileSync(join(dir, 'vite.screenkit.config.js'), 'utf8'), /written by `screenkit init`/)
   })
 
+  test('.gitignore entries a parent repository already ignores are not repeated, even before a build', () => {
+    const repo = mkdtempSync(join(tmpdir(), 'screenkit-repo-'))
+    spawnSync('git', ['init', '-q'], { cwd: repo })
+    writeFileSync(join(repo, '.gitignore'), 'dist-screenkit/\napp.skpkg/\n')
+    const dir = join(repo, 'app')
+    mkdirSync(dir)
+    writeFileSync(join(dir, 'package.json'), JSON.stringify({ type: 'module', devDependencies: { vite: '^8' } }))
+    writeFileSync(join(dir, 'vite.config.js'), 'export default {}\n')
+    const { changes } = init({ root: dir })
+    assert.ok(changes.includes('added app.skpkg.js to .gitignore'), changes.join('\n'))
+    assert.equal(readFileSync(join(dir, '.gitignore'), 'utf8'), '# ScreenKit build output\napp.skpkg.js\n')
+  })
+
   test('the CLI reports a project it cannot init and exits 1', () => {
     const dir = project({ 'package.json': { devDependencies: { parcel: '^2' } } })
     const run = spawnSync(process.execPath, [BIN, 'init'], { cwd: dir, encoding: 'utf8' })
