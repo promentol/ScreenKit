@@ -7,13 +7,13 @@
 // it twice changes nothing the second time.
 
 import { spawnSync } from 'node:child_process'
-import { createRequire } from 'node:module'
 import { appendFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
 import { parseArgs } from '../args.js'
 import { detectBundler, detectFrameworks, readPackageJson } from '../bundlers/detect.js'
 import { adapterFor } from '../bundlers/index.js'
+import { installedVersion } from '../bundlers/vite.js'
 import { CliError, UsageError } from '../errors.js'
 
 export const USAGE = `usage: screenkit init [--root <dir>] [--bundler <name>] [--force]
@@ -97,14 +97,9 @@ function gitIgnores(root, entry) {
 /** The adapter's devDependencies, with @vitejs/plugin-legacy matched to the app's Vite major. */
 function devDependencies(adapter, root) {
   const deps = { ...adapter.DEV_DEPENDENCIES }
-  if (deps['@vitejs/plugin-legacy']) {
-    try {
-      const { version } = createRequire(join(root, 'package.json'))('vite/package.json')
-      deps['@vitejs/plugin-legacy'] = `^${version.split('.')[0]}.0.0`
-    } catch {
-      // Vite not installed yet: keep the default range.
-    }
-  }
+  const vite = deps['@vitejs/plugin-legacy'] && installedVersion(root, 'vite')
+  // Without Vite installed yet, the default range stands.
+  if (vite) deps['@vitejs/plugin-legacy'] = `^${vite.split('.')[0]}.0.0`
   return deps
 }
 

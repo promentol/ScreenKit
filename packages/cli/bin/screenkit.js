@@ -4,6 +4,7 @@
 //   screenkit init          add ScreenKit to an existing app
 //   screenkit build         the app's bundler + its ScreenKit config -> app.skpkg
 //   screenkit run macos     build, then run the package in a ScreenKit window
+//   screenkit doctor        check everything the others need
 //   screenkit bundle        pack a finished build into a .skpkg
 //
 // Every command but `bundle` works through the bundler the project already uses
@@ -15,6 +16,7 @@ const COMMANDS = {
   init: () => import('../src/commands/init.js'),
   build: () => import('../src/commands/build.js'),
   run: () => import('../src/commands/run.js'),
+  doctor: () => import('../src/commands/doctor.js'),
   bundle: () => import('../src/commands/bundle.js'),
 }
 
@@ -23,6 +25,7 @@ const USAGE = `usage: screenkit <command> [options]
   init           add ScreenKit to an existing app (config, scripts, .gitignore)
   build          build with the app's bundler and pack app.skpkg
   run <platform> build, then run the package in a ScreenKit host (macos)
+  doctor         check the app, its bundler, hermesc and the host
   bundle [dist]  pack a finished ScreenKit build into a .skpkg
 
   screenkit <command> --help   for a command's options`

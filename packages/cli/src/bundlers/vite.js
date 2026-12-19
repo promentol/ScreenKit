@@ -8,9 +8,9 @@
 // Vite itself is resolved from the app, never from here, so a build runs on
 // exactly the Vite the app pins (7 or 8).
 
-import { existsSync } from 'node:fs'
+import { existsSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { join } from 'node:path'
+import { dirname, join } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
 import { CliError } from '../errors.js'
@@ -83,6 +83,25 @@ export default defineConfig({
   return { file, contents: `${header}\n${body}` }
 }
 
+/**
+ * The version of `name` as the app would resolve it: the first
+ * node_modules/<name>/package.json walking up from the app, as Node looks. Read
+ * from disk because a package's `exports` may hide its package.json from require.
+ */
+export function installedVersion(root, name) {
+  for (let dir = root; ; dir = dirname(dir)) {
+    const file = join(dir, 'node_modules', name, 'package.json')
+    if (existsSync(file)) {
+      try {
+        return JSON.parse(readFileSync(file, 'utf8')).version
+      } catch {
+        return undefined
+      }
+    }
+    if (dirname(dir) === dir) return undefined
+  }
+}
+
 /** The project's Vite, imported from the app. */
 export async function loadVite(root) {
   let entry
@@ -122,3 +141,59 @@ export const DEV_DEPENDENCIES = Object.freeze({
   '@vitejs/plugin-legacy': '^8.2.3',
   terser: '^5.51.2',
 })
+
+/**
+ * What `screenkit doctor` checks for a Vite project. Each check returns
+ * { ok: true, detail } or { ok: false, detail, fix }, or { warn: true, ... }.
+ */
+export function doctorChecks(root) {
+  const version = (name) => installedVersion(root, name)
+  const major = (v) => Number(v?.split('.')[0])
+  return [
+    {
+      name: 'Vite',
+      run: () => {
+        const v = version('vite')
+        if (!v) return { ok: false, detail: 'not installed', fix: 'npm install -D vite' }
+        if (![7, 8].includes(major(v))) return { ok: false, detail: v, fix: 'ScreenKit supports Vite 7 and 8' }
+        return { ok: true, detail: v }
+      },
+    },
+    {
+      name: '@screenkit/vite-plugin',
+      run: () => (version('@screenkit/vite-plugin') ? { ok: true, detail: version('@screenkit/vite-plugin') } : { ok: false, detail: 'not installed', fix: 'npx screenkit init, then npm install' }),
+    },
+    {
+      name: '@vitejs/plugin-legacy',
+      run: () => {
+        const v = version('@vitejs/plugin-legacy')
+        if (!v) return { ok: false, detail: 'not installed', fix: 'npm install -D @vitejs/plugin-legacy terser' }
+        const vite = version('vite')
+        if (vite && major(v) !== major(vite)) {
+          return { ok: false, detail: `${v} with Vite ${vite}`, fix: `npm install -D @vitejs/plugin-legacy@${major(vite)}` }
+        }
+        return { ok: true, detail: v }
+      },
+    },
+    {
+      name: 'terser',
+      run: () => (version('terser') ? { ok: true, detail: version('terser') } : { ok: false, detail: 'not installed (plugin-legacy minifies with it)', fix: 'npm install -D terser' }),
+    },
+    {
+      name: 'ScreenKit config',
+      run: async () => {
+        const file = findScreenkitConfig(root)
+        if (!file) return { ok: false, detail: 'no vite.screenkit.config.*', fix: 'npx screenkit init' }
+        // Resolving runs every plugin's config hooks -- including the check that
+        // plugin-legacy is in the build once -- without building anything.
+        try {
+          const vite = await loadVite(root)
+          await vite.resolveConfig({ root, configFile: join(root, file), logLevel: 'silent' }, 'build', 'production')
+        } catch (err) {
+          return { ok: false, detail: `${file} does not load: ${String(err.message).split('\n')[0]}`, fix: `fix ${file}, or regenerate it: npx screenkit init --force` }
+        }
+        return { ok: true, detail: `${file} loads` }
+      },
+    },
+  ]
+}

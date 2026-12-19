@@ -3,3 +3,4 @@
 import './bundle.test.js'
 import './polyfills.test.js'
 import './commands.test.js'
+import './doctor.test.js'

@@ -138,3 +138,11 @@ function excerpt(text, column) {
   const tail = to < text.length ? '...' : ''
   return [`${head}${text.slice(from, to)}${tail}`, `${' '.repeat(head.length + column - 1 - from)}^`]
 }
+
+/** The bytecode version a hermesc emits, from `hermesc -version`. */
+export function hermescBytecodeVersion(hermesc) {
+  const run = spawnSync(hermesc, ['-version'], { encoding: 'utf8' })
+  const match = `${run.stdout}${run.stderr}`.match(/HBC bytecode version:\s*(\d+)/)
+  if (!match) throw new BundleError(`${hermesc} -version did not report an HBC bytecode version`)
+  return Number(match[1])
+}
