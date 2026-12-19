@@ -13,6 +13,10 @@
 #   sh tools/android/android.sh key <keyevent>...     remote presses: DPAD_DOWN DPAD_CENTER BACK HOME ...
 #   sh tools/android/android.sh logs                  follow logcat, tag ScreenKit
 #   sh tools/android/android.sh test [row]...         the runtime's net and media rows on the device, over adb reverse
+#   sh tools/android/android.sh go-build              ScreenKit Go, the development app: out/screenkit-go.apk
+#   sh tools/android/android.sh go-install            install it (beside the host: dev.screenkit.go)
+#   sh tools/android/android.sh go-run [url] [secs]   start it, in its launcher or in a dev server, print its log
+#   sh tools/android/android.sh go-dev <port> [secs]  start it on the Mac's `screenkit dev`, over adb reverse
 #
 #   ANDROID_HOME=~/Library/Android/sdk   SIZE=640x480   ANDROID_SERIAL=emulator-5554
 #   MINIFY=1 sh tools/android/android.sh test          the rows against an R8-minified APK
@@ -176,9 +180,10 @@ build() {
     cmake_bin=$(command -v cmake) || { echo "cmake is not on PATH" >&2; exit 1; }
     command -v ninja >/dev/null || { echo "ninja is not on PATH" >&2; exit 1; }
     printf 'sdk.dir=%s\ncmake.dir=%s\n' "$SDK" "$(dirname "$(dirname "$cmake_bin")")" >"$PROJECT/local.properties"
-    say "build: debug APK with examples/$app bundled${GRADLE_EXTRA:+ ($GRADLE_EXTRA)}"
+    app_path=${APP_PATH:-examples/$app}
+    say "build: debug APK with $app_path bundled${GRADLE_EXTRA:+ ($GRADLE_EXTRA)}"
     # shellcheck disable=SC2086 -- GRADLE_EXTRA is a list of gradle flags.
-    (cd "$PROJECT" && ./gradlew --quiet assembleDebug -Pscreenkit.app="examples/$app" ${GRADLE_EXTRA:-})
+    (cd "$PROJECT" && ./gradlew --quiet assembleDebug -Pscreenkit.app="$app_path" ${GRADLE_EXTRA:-})
     unzip -l "$APK" | awk '/lib\// {print "    " $4 "  " $1}'
     say "apk: $APK"
 }
@@ -211,7 +216,7 @@ extras() {
 }
 
 log() {
-    "$ADB" logcat -d -v brief ScreenKit:V SDL:V SDL/APP:V AndroidRuntime:E DEBUG:V libc:F '*:S' | grep -v 'frame time' || true
+    "$ADB" logcat -d -v brief ScreenKit:V ScreenKitGo:V SDL:V SDL/APP:V AndroidRuntime:E DEBUG:V libc:F '*:S' | grep -v 'frame time' || true
 }
 
 run() {
@@ -225,6 +230,48 @@ run() {
     "$ADB" shell am start -S -W -n "$ACTIVITY" $(extras "$app") ${CAPTURE_EXTRAS:-} >/dev/null
     sleep "$secs"
     log
+}
+
+# ---- ScreenKit Go: the development app ---------------------------------------
+#
+# A second APK (dev.screenkit.go, -Pscreenkit.go): the launcher bundled, the
+# development client compiled in. It lists the dev servers on the LAN; on an
+# emulator, which cannot see the LAN's mDNS, `go-dev` reaches the Mac's
+# `screenkit dev` through adb reverse instead.
+
+GO_APP_ID=dev.screenkit.go
+GO_ACTIVITY="$GO_APP_ID/dev.screenkit.host.ScreenKitActivity"
+GO_APK="$OUT/screenkit-go.apk"
+
+go_build() {
+    APP_PATH=apps/screenkit-go GRADLE_EXTRA="-Pscreenkit.go ${GRADLE_EXTRA:-}" build screenkit-go
+    cp "$APK" "$GO_APK"
+    say "ScreenKit Go: $GO_APK"
+}
+
+go_install() {
+    [ -f "$GO_APK" ] || { echo "no ScreenKit Go APK: sh tools/android/android.sh go-build" >&2; exit 1; }
+    say "install: $GO_APK"
+    "$ADB" install -r "$GO_APK" >/dev/null
+}
+
+# go-run [dev server URL] [secs]: start ScreenKit Go, in its launcher or at once in a dev server.
+go_run() {
+    url=${1:-}
+    secs=${2:-15}
+    "$ADB" logcat -c
+    say "ScreenKit Go${url:+: $url}"
+    # shellcheck disable=SC2046
+    "$ADB" shell am start -S -W -n "$GO_ACTIVITY" ${url:+--es dev "$url"} >/dev/null
+    sleep "$secs"
+    log
+}
+
+# go-dev <port> [secs]: ScreenKit Go on the Mac's `screenkit dev`, through adb reverse.
+go_dev() {
+    port=${1:?usage: android.sh go-dev <dev server port> [seconds]}
+    "$ADB" reverse "tcp:$port" "tcp:$port" >/dev/null
+    go_run "http://localhost:$port/" "${2:-15}"
 }
 
 # \x89PNG\r\n\x1a\n, the 8-byte signature every PNG starts with.
@@ -482,6 +529,10 @@ case "$cmd" in
     key) key "$@" ;;
     logs) logs ;;
     test) test_rows "$@" ;;
+    go-build) go_build ;;
+    go-install) go_install ;;
+    go-run) go_run "$@" ;;
+    go-dev) go_dev "$@" ;;
     *)
         sed -n '2,20p' "$0"
         exit 2

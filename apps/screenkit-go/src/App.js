@@ -17,7 +17,7 @@ const ascii = (text) =>
 
 // ScreenKit Go: the dev servers on this network, one row each. Up/Down moves,
 // OK opens. A server a terminal pushes to this TV opens by itself.
-export default Blits.Component('Launcher', {
+export default Blits.Application({
   template: `
     <Element w="1920" h="1080" color="#0d1117">
       <Text content="ScreenKit Go" x="120" y="90" size="64" color="#f0f6fc" />

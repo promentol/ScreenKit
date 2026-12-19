@@ -8,6 +8,7 @@ import android.content.pm.PackageInfo;
 import android.content.res.AssetManager;
 import android.os.Build;
 import android.os.Bundle;
+import android.provider.Settings;
 import android.system.ErrnoException;
 import android.system.Os;
 import android.system.OsConstants;
@@ -59,6 +60,8 @@ import java.util.List;
  * </pre>
  */
 public class ScreenKitActivity extends SDLActivity {
+    /** ScreenKit Go's development client, beside the prelude (build.gradle, -Pscreenkit.go). */
+    private static final String DEV_CLIENT = "dev-client.hbc";
     private static final String TAG = "ScreenKit";
 
     private static final String ASSETS = "screenkit";
@@ -111,6 +114,7 @@ public class ScreenKitActivity extends SDLActivity {
     @Override
     protected void onPause() {
         if (!mBrokenLibraries) nativeLeaveScreen();
+        if (mDiscovery != null) mDiscovery.stop();
         super.onPause();
     }
 
@@ -118,6 +122,28 @@ public class ScreenKitActivity extends SDLActivity {
     protected void onResume() {
         super.onResume();
         if (!mBrokenLibraries) nativeReturnToScreen();
+        // ScreenKit Go browses for dev servers while it is on screen.
+        if (BuildConfig.SCREENKIT_GO && !mBrokenLibraries) {
+            if (mDiscovery == null) mDiscovery = new GoDiscovery(this);
+            mDiscovery.start();
+        }
+    }
+
+    // ---- ScreenKit Go -----------------------------------------------------------
+
+    private GoDiscovery mDiscovery;
+
+    private static native void nativeOpenDevServer(String url);
+
+    /** This TV as the launcher and a dev server's lobby show it. */
+    private String deviceName() {
+        String name = Settings.Global.getString(getContentResolver(), Settings.Global.DEVICE_NAME);
+        return name != null && !name.isEmpty() ? name : Build.MANUFACTURER + " " + Build.MODEL;
+    }
+
+    private String deviceId() {
+        String id = Settings.Secure.getString(getContentResolver(), Settings.Secure.ANDROID_ID);
+        return id != null ? id : deviceName();
     }
 
     @Override
@@ -150,6 +176,14 @@ public class ScreenKitActivity extends SDLActivity {
     protected void onNewIntent(Intent intent) {
         super.onNewIntent(intent);
         Bundle extras = intent.getExtras();
+        // ScreenKit Go: `screenkit dev --android` opens a dev server in the app
+        // that is already running.
+        String dev = BuildConfig.SCREENKIT_GO && extras != null ? extras.getString("dev") : null;
+        if (dev != null && !dev.isEmpty() && !mBrokenLibraries) {
+            Log.i(TAG, "opening dev server " + dev);
+            nativeOpenDevServer(dev);
+            return;
+        }
         if (extras != null && !extras.isEmpty()) {
             Log.w(TAG, "already running, so this launch's extras are ignored -- `am start -S` relaunches");
         }
@@ -200,6 +234,23 @@ public class ScreenKitActivity extends SDLActivity {
         }
         args.add("--dom-shim");
         args.add(new File(bundle, DOM_SHIM).getPath());
+
+        // ScreenKit Go: the bundled package is the launcher, and the development
+        // client runs the apps it opens.
+        if (BuildConfig.SCREENKIT_GO) {
+            args.add("--go");
+            args.add("--dev-client");
+            args.add(new File(bundle, DEV_CLIENT).getPath());
+            args.add("--device-id");
+            args.add(deviceId());
+            args.add("--device-name");
+            args.add(deviceName());
+            String dev = extras != null ? extras.getString("dev") : null;
+            if (dev != null && !dev.isEmpty()) {
+                args.add("--dev");
+                args.add(dev);
+            }
+        }
 
         if (extras != null) {
             Object size = extras.get("size");

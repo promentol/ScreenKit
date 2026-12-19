@@ -44,7 +44,19 @@ if (!missing.isEmpty()) {
 
 // The app bundled into the APK, relative to the repository root: a web project
 // with a `build:screenkit` script. Empty bundles none.
-def screenkitApp = providers.gradleProperty('screenkit.app').getOrElse('examples/pixi-hello')
+// -Pscreenkit.go: build ScreenKit Go, the development app (an Expo Go for TVs),
+// instead of the ordinary host. A different application id, so both can be
+// installed side by side; the development client compiled in
+// (SCREENKIT_DEV_CLIENT) and carried in the assets; and the bundled package is
+// its launcher, apps/screenkit-go. The ordinary build has none of it.
+def screenkitGo = providers.gradleProperty('screenkit.go').isPresent()
+// -Pscreenkit.abis=armeabi-v7a builds one ABI, for a quicker build aimed at one device.
+def screenkitAbis = providers.gradleProperty('screenkit.abis')
+    .map { it.split(',').collect { it.trim() }.findAll { it } }
+    .getOrElse(['arm64-v8a', 'armeabi-v7a'])
+
+def screenkitApp = providers.gradleProperty('screenkit.app')
+    .getOrElse(screenkitGo ? 'apps/screenkit-go' : 'examples/pixi-hello')
 
 // -Pscreenkit.netTests: also build libscreenkit-net-tests.so, the runtime's
 // networking rows cross-compiled for the device (runtime/tests/CMakeLists.txt),
@@ -66,7 +78,9 @@ android {
     ndkVersion = '27.3.13750724'
 
     defaultConfig {
-        applicationId = 'dev.screenkit.host'
+        applicationId = screenkitGo ? 'dev.screenkit.go' : 'dev.screenkit.host'
+        manifestPlaceholders = [appLabel: screenkitGo ? 'ScreenKit Go' : 'ScreenKit']
+        buildConfigField 'boolean', 'SCREENKIT_GO', screenkitGo ? 'true' : 'false'
         // hermes-android's floor.
         minSdk = 24
         targetSdk = 35
@@ -76,7 +90,7 @@ android {
         ndk {
             // arm64-v8a for Android TV, armeabi-v7a for Fire TV sticks, whose
             // userland is 32-bit. x86_64 is left out (deferred-work.md).
-            abiFilters 'arm64-v8a', 'armeabi-v7a'
+            abiFilters(*screenkitAbis)
         }
         externalNativeBuild {
             cmake {
@@ -86,7 +100,8 @@ android {
                           // The NDK's toolchain file still asks for CMake 3.6, which
                           // CMake 4 warns about on every configure and try-compile.
                           '-DCMAKE_WARN_DEPRECATED=OFF',
-                          "-DSCREENKIT_PREBUILTS=${prebuilts}"
+                          "-DSCREENKIT_PREBUILTS=${prebuilts}",
+                          "-DSCREENKIT_DEV_CLIENT=${screenkitGo ? 'ON' : 'OFF'}"
                 if (screenkitNetTests) {
                     targets 'screenkit', 'screenkit-net-tests'
                 } else {
@@ -104,6 +119,7 @@ android {
 
     buildFeatures {
         prefab = true
+        buildConfig = true
     }
 
     compileOptions {
@@ -217,6 +233,9 @@ abstract class ScreenkitAssets extends DefaultTask {
     // writes a different app.skpkg from the same app sources.
     @InputFiles abstract ConfigurableFileCollection getPackagerSources()
     @Input abstract Property<Boolean> getBuildApp()
+    // ScreenKit Go's development client (runtime/js/dev-client.js), compiled
+    // beside the prelude; absent from the ordinary build.
+    @Optional @InputFile abstract RegularFileProperty getDevClient()
     @OutputDirectory abstract DirectoryProperty getOutputDir()
 
     @Inject abstract ExecOperations getExec()
@@ -261,6 +280,13 @@ abstract class ScreenkitAssets extends DefaultTask {
         quietly('hermesc on dom-shim.js', null, hermescPath.toString().trim(), '-emit-binary', '-O',
                 '-Xes6-block-scoping', '-out', new File(out, 'dom-shim.hbc').path, domShim.get().asFile.path)
 
+        if (devClient.isPresent()) {
+            // -w: it reaches the shim's globals, which hermesc cannot see are declared.
+            quietly('hermesc on dev-client.js', null, hermescPath.toString().trim(), '-emit-binary', '-O',
+                    '-Xes6-block-scoping', '-w', '-out', new File(out, 'dev-client.hbc').path,
+                    devClient.get().asFile.path)
+        }
+
         if (!app.isPresent()) return
         def appDir = new File(app.get())
         if (buildApp.get()) {
@@ -296,6 +322,7 @@ def screenkitAssets = tasks.register('screenkitAssets', ScreenkitAssets) {
             exclude 'node_modules/**', 'dist/**', 'dist-screenkit/**', 'app.skpkg/**', 'app.skpkg.js'
         })
     }
+    if (screenkitGo) devClient = new File(repoRoot, 'runtime/js/dev-client.js')
     // -Pscreenkit.skipAppBuild: bundle the app.skpkg already built.
     buildApp = !providers.gradleProperty('screenkit.skipAppBuild').isPresent()
     outputDir = layout.buildDirectory.dir('generated/screenkit/assets')
