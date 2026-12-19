@@ -2,6 +2,7 @@
 // screenkit -- the ScreenKit command line.
 //
 //   screenkit init          add ScreenKit to an existing app
+//   screenkit dev           the app's dev server, live in a ScreenKit window
 //   screenkit build         the app's bundler + its ScreenKit config -> app.skpkg
 //   screenkit run macos     build, then run the package in a ScreenKit window
 //   screenkit doctor        check everything the others need
@@ -14,6 +15,7 @@ import { isReported } from '../src/errors.js'
 
 const COMMANDS = {
   init: () => import('../src/commands/init.js'),
+  dev: () => import('../src/commands/dev.js'),
   build: () => import('../src/commands/build.js'),
   run: () => import('../src/commands/run.js'),
   doctor: () => import('../src/commands/doctor.js'),
@@ -23,6 +25,7 @@ const COMMANDS = {
 const USAGE = `usage: screenkit <command> [options]
 
   init           add ScreenKit to an existing app (config, scripts, .gitignore)
+  dev            the app's dev server + a ScreenKit window running it live
   build          build with the app's bundler and pack app.skpkg
   run <platform> build, then run the package in a ScreenKit host (macos)
   doctor         check the app, its bundler, hermesc and the host

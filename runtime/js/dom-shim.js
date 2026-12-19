@@ -3464,8 +3464,26 @@
   // oldURL / newURL, and setting the hash it already has fires nothing. Every
   // other part of the address is empty rather than invented, and a navigation
   // that would leave the document is ignored with a warning.
-  var LOCATION_BASE = 'screenkit:/';
+  //
+  // In development (`screenkit dev`, runtime/core/include/screenkit/Dev.h) the
+  // document is the dev server's: its URL is the address, so `fetch('/x')`,
+  // `new URL(src, location.href)` and every relative asset reach the server
+  // that is serving the app, exactly as in a browser tab on it.
+  var DEV_SERVER = devServerBase(global.__screenkit && global.__screenkit.dev);
+  var LOCATION_BASE = DEV_SERVER ? DEV_SERVER.href : 'screenkit:/';
   var fragment = null; // null: no '#' at all; '': a bare '#'
+
+  // The dev server's base as location parts, or null outside development.
+  function devServerBase(dev) {
+    if (!dev || typeof dev.serverUrl !== 'string') return null;
+    var m = /^(https?:)\/\/([^\/?#:]+)(?::(\d+))?(\/[^?#]*)?/i.exec(dev.serverUrl);
+    if (!m) throw new Error('ScreenKit: the dev server URL is not http(s): ' + dev.serverUrl);
+    var protocol = m[1].toLowerCase(), hostname = m[2], port = m[3] || '';
+    var pathname = (m[4] || '/').replace(/[^\/]*$/, '');
+    var host = hostname + (port ? ':' + port : '');
+    return { protocol: protocol, hostname: hostname, port: port, host: host, pathname: pathname,
+             origin: protocol + '//' + host, href: protocol + '//' + host + pathname };
+  }
 
   // The URL fragment percent-encode set: C0 controls, space, ", <, >, `.
   function encodeFragment(value) {
@@ -3500,12 +3518,15 @@
   }
 
   var LOCATION = {
-    protocol: 'screenkit:', host: '', hostname: '', port: '',
-    pathname: '/', search: '', origin: 'screenkit://',
+    protocol: DEV_SERVER ? DEV_SERVER.protocol : 'screenkit:',
+    host: DEV_SERVER ? DEV_SERVER.host : '', hostname: DEV_SERVER ? DEV_SERVER.hostname : '',
+    port: DEV_SERVER ? DEV_SERVER.port : '', pathname: DEV_SERVER ? DEV_SERVER.pathname : '/', search: '',
+    origin: DEV_SERVER ? DEV_SERVER.origin : 'screenkit://',
     toString: function () { return currentHref(); },
     assign: function (url) { navigate(url, 'assign'); },
     replace: function (url) { navigate(url, 'replace'); },
-    reload: function () {}
+    // In development a reload is the host's: a fresh runtime in the same window.
+    reload: function () { if (DEV_SERVER) global.__screenkit.dev.restart(); }
   };
   Object.defineProperty(LOCATION, 'href', {
     enumerable: true,
@@ -4204,6 +4225,10 @@
     // atlas PNG; unrecognised, it reached the reader verbatim, 404'd, failed the
     // font, and stalled rendering with a black screen and no error but the font's.
     if (/^screenkit:/i.test(href)) href = href.replace(/^screenkit:\/*/i, '/');
+    // In development there is no package: every asset is the dev server's, so a
+    // relative or root-relative URL is resolved against the document -- the
+    // server -- and fetched, as a browser tab on that server would.
+    if (DEV_SERVER) return { network: new global.URL(href, currentHref()).href };
     var bare = href.split(/[?#]/)[0];
     // A leading slash is *site-root*-relative on the web, and the asset root is
     // the site root here. Passing `/fonts/x` through unchanged made it a

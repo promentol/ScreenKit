@@ -21,6 +21,9 @@ target_compile_definitions(screenkit-host PRIVATE
 # bootstrap and refuses to run an app bundle without it. It also has to exist
 # before the tvOS POST_BUILD copy below runs.
 add_dependencies(screenkit-host screenkit-dom-shim)
+if(SCREENKIT_DEV_CLIENT)
+  add_dependencies(screenkit-host screenkit-dev-client)
+endif()
 # ARC: the .mm sources are manual retain/release otherwise, which leaks the
 # window and the root view controller on every launch.
 target_compile_options(screenkit-host PRIVATE -Wall -Wextra $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)

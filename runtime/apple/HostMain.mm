@@ -46,12 +46,13 @@ using namespace screenkit::host;
 
 namespace {
 
-/// Where the prelude lives. NSBundle answers for both shapes this host takes:
-/// for the tvOS .app it is a bundled resource, and for the macOS command-line
-/// tool the main bundle's resource path is simply the directory holding the
-/// executable -- which is where CMake puts dom-shim.hbc.
-std::string domShimPath() {
-  NSString* bundled = [[NSBundle mainBundle] pathForResource:@"dom-shim" ofType:@"hbc"];
+/// A file the build puts beside the host, by name and extension. NSBundle
+/// answers for both shapes this host takes: for the tvOS .app it is a bundled
+/// resource, and for the macOS command-line tool the main bundle's resource path
+/// is simply the directory holding the executable -- which is where CMake puts
+/// dom-shim.hbc and dev-client.hbc.
+std::string besideHost(NSString* name, NSString* type) {
+  NSString* bundled = [[NSBundle mainBundle] pathForResource:name ofType:type];
   if (bundled != nil) return std::string(bundled.UTF8String);
 
   // Fallback for a relocated binary: next to the executable itself. Cheap, and
@@ -59,14 +60,17 @@ std::string domShimPath() {
   // NSBundle classifies the process.
   NSString* executable = [[NSBundle mainBundle] executablePath];
   if (executable != nil) {
-    NSString* beside =
-        [[executable stringByDeletingLastPathComponent] stringByAppendingPathComponent:@"dom-shim.hbc"];
+    NSString* beside = [[executable stringByDeletingLastPathComponent]
+        stringByAppendingPathComponent:[name stringByAppendingPathExtension:type]];
     if ([[NSFileManager defaultManager] fileExistsAtPath:beside]) {
       return std::string(beside.UTF8String);
     }
   }
   return std::string();
 }
+
+/// Where the prelude lives.
+std::string domShimPath() { return besideHost(@"dom-shim", @"hbc"); }
 
 /// A window's CAMetalLayer, the EGLNativeWindowType ANGLE wants -- which is the
 /// whole reason SDL and ANGLE can share a window without SDL having an EGL
@@ -389,14 +393,55 @@ int main(int argc, char* argv[]) {
     // Headless by default: the CLI runs a bundle and exits, which is what the
     // test suite drives. A window is opt-in because opening one turns the
     // process into an app that has to be closed.
-    const bool sized = argc == 5 && std::strcmp(argv[1], "--window") == 0 && std::strcmp(argv[2], "--size") == 0;
-    if ((argc == 3 && std::strcmp(argv[1], "--window") == 0) || sized) {
+    const char* usage =
+        "usage: screenkit-host <app.skpkg|bundle.hbc|bundle.js>\n"
+        "       screenkit-host --window [--size WxH] <app.skpkg|bundle.hbc|bundle.js>\n"
+#if SCREENKIT_DEV_CLIENT
+        "       screenkit-host --window [--size WxH] --dev <dev server URL>\n"
+#endif
+        "       screenkit-host --bytecode-version\n";
+    if (argc >= 2 && std::strcmp(argv[1], "--window") == 0) {
       WindowOptions options;
-      if (sized && !parseSize(argv[3], options.width, options.height)) {
-        std::fprintf(stderr, "--size takes WxH, such as 640x480\n");
+      const char* path = nullptr;
+      for (int i = 2; i < argc; ++i) {
+        if (std::strcmp(argv[i], "--size") == 0 && i + 1 < argc) {
+          if (!parseSize(argv[++i], options.width, options.height)) {
+            std::fprintf(stderr, "--size takes WxH, such as 640x480\n");
+            return kUsage;
+          }
+          options.fixedSize = true;
+#if SCREENKIT_DEV_CLIENT
+        } else if (std::strcmp(argv[i], "--dev") == 0 && i + 1 < argc) {
+          options.devServer = argv[++i];
+#endif
+        } else if (argv[i][0] != '-' && path == nullptr) {
+          path = argv[i];
+        } else {
+          std::fputs(usage, stderr);
+          return kUsage;
+        }
+      }
+      // Development runs the development client, which loads the app from the
+      // server; a package or bundle beside it would be a second app.
+      std::string launch = path != nullptr ? path : "";
+#if SCREENKIT_DEV_CLIENT
+      if (!options.devServer.empty()) {
+        if (path != nullptr) {
+          std::fprintf(stderr, "--dev runs the app from the dev server; give no package or bundle with it\n");
+          return kUsage;
+        }
+        launch = besideHost(@"dev-client", @"hbc");
+        if (launch.empty()) {
+          std::fprintf(stderr, "the development client (dev-client.hbc) is not beside this binary\n");
+          return kRuntimeFailed;
+        }
+        options.title = "ScreenKit (dev)";
+      }
+#endif
+      if (launch.empty()) {
+        std::fputs(usage, stderr);
         return kUsage;
       }
-      options.fixedSize = sized;
       options.domShimPath = domShimPath();
       auto drawable = std::make_shared<MetalDrawable>();
       auto window = std::make_shared<SDL_Window*>(nullptr);
@@ -411,13 +456,10 @@ int main(int argc, char* argv[]) {
         drawable->detach();
       };
       platform.videoView = [drawable] { return drawable->view(); };
-      return runWindowed(argv[argc - 1], options, platform);
+      return runWindowed(launch, options, platform);
     }
     if (argc != 2) {
-      std::fprintf(stderr,
-                   "usage: screenkit-host <app.skpkg|bundle.hbc|bundle.js>\n"
-                   "       screenkit-host --window [--size WxH] <app.skpkg|bundle.hbc|bundle.js>\n"
-                   "       screenkit-host --bytecode-version\n");
+      std::fputs(usage, stderr);
       return kUsage;
     }
     return runBundle(argv[1]);

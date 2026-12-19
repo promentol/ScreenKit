@@ -53,12 +53,14 @@ import { createRequire } from 'node:module'
 import { dirname, join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
 
+import { screenkitDev } from './dev.js'
 import { lightningOnScreenKit } from './lightning.js'
 import { shakaOnScreenKit } from './shaka.js'
 
 export { BLITS_CONTAIN_FIT, blitsFitsTheDrawable, hermesBitExactQuadCopy, lightningOnScreenKit } from './lightning.js'
 export { resolveScreenkitShaka, SHAKA_IMPORT, shakaOnScreenKit } from './shaka.js'
 export { loadAppConfig } from './config.js'
+export { ENVIRONMENT, ROUTES, entryFromHtml, lowerForHermes, runnerScript, screenkitDev } from './dev.js'
 
 export const DEFAULT_OUT_DIR = 'dist-screenkit'
 
@@ -112,6 +114,8 @@ export default function screenkit(options = {}) {
         }
       },
     },
+    // `vite dev`: the environment a ScreenKit window runs the app from (dev.js).
+    ...screenkitDev(),
     // Vite flattens a promise inside `plugins`, which is what lets the app's own
     // copy be imported lazily from a synchronous factory.
     loadLegacy(legacyRoots(options.root)).then((legacy) =>

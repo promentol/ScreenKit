@@ -19,6 +19,7 @@
 #include <SDL3/SDL_events.h>
 #include <jsi/jsi.h>
 
+#include <screenkit/Dev.h>
 #include <screenkit/Instance.h>
 #include <screenkit/Log.h>
 
@@ -92,6 +93,12 @@ struct RuntimeConfig {
   /// Null in a top-level runtime, which has no parent -- and that is exactly
   /// what makes `window.parent === window` true there, as it is in a browser.
   std::shared_ptr<InstanceChannel> parent;
+
+  /// A development session (screenkit/Dev.h): installs `__screenkit.dev`, the
+  /// only capability that exists solely for development. Null -- the default,
+  /// and always so in a release host -- means it is not installed at all. A
+  /// build configured without SCREENKIT_DEV_CLIENT ignores it.
+  std::shared_ptr<DevSession> dev;
 };
 
 /// Builds a native module's JS value. Runs on the JS thread, and only when JS

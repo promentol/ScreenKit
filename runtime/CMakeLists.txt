@@ -98,6 +98,17 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SCREENKIT_RUNT
 message(STATUS "runtimeVersion ${SCREENKIT_RUNTIME_VERSION}")
 
 option(SCREENKIT_BUILD_TESTS "Build runtime/tests" ON)
+# The development client (core/src/bindings/Dev.h, js/dev-client.js): what
+# `screenkit dev` runs an app through. On by default only for the macOS host,
+# the one target `screenkit dev` drives today; every other target is built
+# without it, so its runtime cannot evaluate source a server sends.
+if(APPLE AND NOT CMAKE_SYSTEM_NAME MATCHES "tvOS|iOS")
+  set(_screenkit_dev_default ON)
+else()
+  set(_screenkit_dev_default OFF)
+endif()
+option(SCREENKIT_DEV_CLIENT "Build the development client into the host" ${_screenkit_dev_default})
+message(STATUS "dev client: ${SCREENKIT_DEV_CLIENT}")
 set(SCREENKIT_SANITIZE "" CACHE STRING
     "Sanitizers to build with, e.g. address or address,undefined")
 
@@ -194,6 +205,11 @@ target_include_directories(screenkit-core PUBLIC core/include core/src)
 # gates the app with.
 target_compile_definitions(screenkit-core PRIVATE
   SCREENKIT_RUNTIME_VERSION=${SCREENKIT_RUNTIME_VERSION})
+if(SCREENKIT_DEV_CLIENT)
+  target_sources(screenkit-core PRIVATE core/src/bindings/Dev.cpp)
+  # PUBLIC: the host's --dev flag is compiled in on the same switch.
+  target_compile_definitions(screenkit-core PUBLIC SCREENKIT_DEV_CLIENT=1)
+endif()
 target_link_libraries(screenkit-core PUBLIC ${SCREENKIT_JSI_ENGINE} sdl3::sdl3 sdl3::ttf ${SCREENKIT_GLES})
 if(SCREENKIT_ENGINE STREQUAL "spidermonkey")
   target_sources(screenkit-core PRIVATE core/src/spidermonkey/SpiderMonkeyEngine.cpp)
@@ -481,6 +497,25 @@ add_custom_command(
   VERBATIM)
 
 add_custom_target(screenkit-dom-shim ALL DEPENDS "${SCREENKIT_DOM_SHIM_HBC}")
+endif()
+
+# ---- the development client --------------------------------------------------
+# js/dev-client.js is the bundle a `--dev` host runs in place of a package: it
+# loads the app from the dev server through Vite's ModuleRunner. Compiled like
+# the prelude, and beside it, so a syntax error is a build failure.
+if(SCREENKIT_DEV_CLIENT)
+  set(SCREENKIT_DEV_CLIENT_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/js/dev-client.js")
+  set(SCREENKIT_DEV_CLIENT_HBC "${CMAKE_BINARY_DIR}/dev-client.hbc")
+  add_custom_command(
+    OUTPUT "${SCREENKIT_DEV_CLIENT_HBC}"
+    # -w: it reaches the shim's globals (fetch, document, EventSource), which
+    # hermesc cannot see are declared.
+    COMMAND "${HERMESC}" -emit-binary -O -Xes6-block-scoping -w
+            -out "${SCREENKIT_DEV_CLIENT_HBC}" "${SCREENKIT_DEV_CLIENT_SOURCE}"
+    DEPENDS "${SCREENKIT_DEV_CLIENT_SOURCE}"
+    COMMENT "compiling the development client with the pinned hermesc"
+    VERBATIM)
+  add_custom_target(screenkit-dev-client ALL DEPENDS "${SCREENKIT_DEV_CLIENT_HBC}")
 endif()
 
 # ---- @screenkit/shaka, for the media rows ------------------------------------

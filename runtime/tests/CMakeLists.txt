@@ -349,6 +349,11 @@ set(SCREENKIT_TEST_CASES
   canvas-2d-no-layer
   canvas-refused)
 
+# The development client's bindings (bindings/Dev.h), where the build has them.
+if(SCREENKIT_DEV_CLIENT)
+  list(APPEND SCREENKIT_TEST_CASES dev-bindings dev-absent dev-location)
+endif()
+
 foreach(case IN LISTS SCREENKIT_TEST_CASES)
   add_test(NAME ${case}
            COMMAND screenkit-runtime-tests ${case} "${FIXTURE_DIR}")

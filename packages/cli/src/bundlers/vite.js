@@ -197,3 +197,22 @@ export function doctorChecks(root) {
     },
   ]
 }
+
+/**
+ * `vite dev` with the ScreenKit config, listening on every interface so a TV on
+ * the LAN can reach it too. Resolves once it listens.
+ * @returns {Promise<{ url: string, network: string[], close: () => Promise<void> }>}
+ */
+export async function dev({ root, port }) {
+  const configFile = requireScreenkitConfig(root)
+  const vite = await loadVite(root)
+  const server = await vite.createServer({
+    root,
+    configFile: join(root, configFile),
+    server: { host: true, ...(port ? { port, strictPort: true } : {}) },
+  })
+  await server.listen()
+  const urls = server.resolvedUrls ?? { local: [], network: [] }
+  const url = urls.local[0] ?? `http://localhost:${server.config.server.port}/`
+  return { url, network: urls.network, close: () => server.close() }
+}

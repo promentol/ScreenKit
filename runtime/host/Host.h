@@ -112,6 +112,11 @@ struct WindowOptions {
   /// keyboard leaves a fullscreen app -- back to Batocera's menu, say.
   bool quitOnGuide = false;
   std::string domShimPath;
+  /// Development (screenkit/Dev.h): the dev server to run the app from, e.g.
+  /// "http://localhost:5173/". Set, the host runs `path` -- the development
+  /// client -- with a DevSession, and a restart it asks for is a fresh runtime
+  /// in the same window; Cmd+R asks for one too. Empty: an ordinary run.
+  std::string devServer;
 };
 
 /// "640x480" as a width and a height, each 1 to 16384. False for anything else.

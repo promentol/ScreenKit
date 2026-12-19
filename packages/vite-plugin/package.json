@@ -16,5 +16,8 @@
   "license": "MIT",
   "scripts": {
     "test": "node --test test"
+  },
+  "dependencies": {
+    "esbuild": "^0.28.2"
   }
 }

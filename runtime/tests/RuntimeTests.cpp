@@ -10217,6 +10217,99 @@ void canvasRefused() {
            std::string("threw"));
 }
 
+#if SCREENKIT_DEV_CLIENT
+// --- the development client (bindings/Dev.h) ----------------------------------
+
+screenkit::RuntimeConfig devConfig(const std::shared_ptr<screenkit::DevSession>& session) {
+  screenkit::RuntimeConfig config = testConfig();
+  config.dev = session;
+  return config;
+}
+
+/// `__screenkit.dev`: evaluate hands back a module's function, a syntax error is
+/// a catchable error naming the URL, restart reaches the host once, and the
+/// cache belongs to the session -- a second runtime on it reads what the first
+/// stored.
+void devBindings() {
+  auto session = std::make_shared<screenkit::DevSession>("http://localhost:5173/");
+  auto first = screenkit::Runtime::create(devConfig(session));
+  CHECK(first != nullptr);
+  if (!first) return;
+
+  auto url = first->evaluateSource("__screenkit.dev.serverUrl", "url.js");
+  CHECK(url.ok);
+  CHECK_EQ(url.value, std::string("http://localhost:5173/"));
+
+  auto run = first->evaluateSource(
+      "var f = __screenkit.dev.evaluate('(function (a, b) { return a + b; })', 'http://localhost:5173/src/add.js');"
+      "String(f(2, 3))",
+      "evaluate.js");
+  CHECK(run.ok);
+  CHECK_EQ(run.value, std::string("5"));
+
+  auto bad = first->evaluateSource(
+      "var m = 'no error';"
+      "try { __screenkit.dev.evaluate('(function () {', 'http://localhost:5173/src/broken.js'); }"
+      "catch (e) { m = String(e.message); }"
+      "m",
+      "syntax.js");
+  CHECK(bad.ok);
+  CHECK(bad.value.find("broken.js") != std::string::npos);
+
+  CHECK(!session->takeRestartRequest());
+  CHECK(first->evaluateSource("__screenkit.dev.restart()", "restart.js").ok);
+  CHECK(session->takeRestartRequest());
+  CHECK(!session->takeRestartRequest());
+
+  CHECK(first->evaluateSource("__screenkit.dev.cache('module:/src/a.js', '{\"code\":\"x\"}');"
+                              "__screenkit.dev.cache('module:/src/b.js', 'b')", "cache.js").ok);
+  first->shutdown();
+
+  auto second = screenkit::Runtime::create(devConfig(session));
+  CHECK(second != nullptr);
+  if (!second) return;
+  auto kept = second->evaluateSource(
+      "__screenkit.dev.forget('module:/src/b.js');"
+      "__screenkit.dev.cached('module:/src/a.js') + '|' + typeof __screenkit.dev.cached('module:/src/b.js')",
+      "kept.js");
+  CHECK(kept.ok);
+  CHECK_EQ(kept.value, std::string("{\"code\":\"x\"}|undefined"));
+}
+
+/// A runtime without a session -- every release run -- has no `__screenkit.dev`
+/// at all, and the shim's document keeps its own address.
+void devAbsent() {
+  auto runtime = screenkit::Runtime::create(testConfig());
+  CHECK(runtime != nullptr);
+  if (!runtime || !installDomShim(runtime)) return;
+  auto absent = runtime->evaluateSource(
+      "typeof __screenkit.dev + '|' + location.origin + '|' + location.href", "absent.js");
+  CHECK(absent.ok);
+  CHECK_EQ(absent.value, std::string("undefined|screenkit://|screenkit:/"));
+}
+
+/// In development the document is the dev server's: location is its URL, and
+/// a relative URL resolves against it, as in a browser tab on that server.
+void devLocation() {
+  auto session = std::make_shared<screenkit::DevSession>("http://192.168.1.20:5174/app/index.html");
+  auto runtime = screenkit::Runtime::create(devConfig(session));
+  CHECK(runtime != nullptr);
+  if (!runtime || !installDomShim(runtime)) return;
+  auto where = runtime->evaluateSource(
+      "[location.protocol, location.host, location.hostname, location.port, location.pathname, location.origin,"
+      " location.href, new URL('/fonts/a.png', location.href).href, new URL('b.png', location.href).href].join('|')",
+      "location.js");
+  CHECK(where.ok);
+  CHECK_EQ(where.value, std::string("http:|192.168.1.20:5174|192.168.1.20|5174|/app/|http://192.168.1.20:5174|"
+                                    "http://192.168.1.20:5174/app/|http://192.168.1.20:5174/fonts/a.png|"
+                                    "http://192.168.1.20:5174/app/b.png"));
+  // The fragment router still works over it.
+  auto hash = runtime->evaluateSource("location.hash = '#/x'; location.href", "hash.js");
+  CHECK(hash.ok);
+  CHECK_EQ(hash.value, std::string("http://192.168.1.20:5174/app/#/x"));
+}
+#endif
+
 const std::map<std::string, std::function<void()>>& cases() {
   static const std::map<std::string, std::function<void()>> kCases = {
       {"valid-bytecode", validBytecode},
@@ -10235,6 +10328,11 @@ const std::map<std::string, std::function<void()>>& cases() {
       {"console-levels", consoleLevels},
       {"bytecode-version-pin", bytecodeVersionPin},
       {"timers-ordering", timersOrdering},
+#if SCREENKIT_DEV_CLIENT
+      {"dev-bindings", devBindings},
+      {"dev-absent", devAbsent},
+      {"dev-location", devLocation},
+#endif
       {"timers-cancel", timersCancel},
       {"timers-freeze", timersFreeze},
       {"missing-bundle", missingBundle},
