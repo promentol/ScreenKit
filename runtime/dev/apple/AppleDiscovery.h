@@ -8,7 +8,7 @@
 
 #include <memory>
 
-#include <screenkit/Dev.h>
+#include <screenkit/dev/Discovery.h>
 
 namespace screenkit::apple {
 

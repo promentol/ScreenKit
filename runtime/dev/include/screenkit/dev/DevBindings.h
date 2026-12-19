@@ -3,13 +3,13 @@
 
 #include <memory>
 
-#include <jsi/jsi.h>
-
-#include <screenkit/Dev.h>
+#include <screenkit/Runtime.h>
+#include <screenkit/dev/DevSession.h>
 
 namespace screenkit {
 
-/// Install `__screenkit.dev` for a runtime run against a dev server:
+/// `__screenkit.dev`, as a RuntimeConfig extension, for a runtime run against a
+/// dev server or as ScreenKit Go's launcher:
 ///
 ///   serverUrl                 the dev server, the document's location (absent in the launcher)
 ///   evaluate(source, url)     evaluate source the dev server transformed, as a
@@ -18,12 +18,11 @@ namespace screenkit {
 ///   restart()                 ask the host for a fresh runtime in the same window
 ///   open(url)                 run another dev server in this window
 ///   home(), hasLauncher       back to ScreenKit Go's launcher, when there is one
+///   servers(), device         what the LAN browser found; who this device is
 ///   cached(key) / cache(key, value) / forget(key)
 ///                             a string store that outlives this runtime
 ///
-/// Only with a DevSession and only in a SCREENKIT_DEV_CLIENT build: a release
-/// runtime has no `__screenkit.dev`. Call after installHostIO, on the runtime's
-/// thread.
-void installDev(facebook::jsi::Runtime& runtime, std::shared_ptr<DevSession> session);
+///   config.extensions.push_back(devBindings(session));
+RuntimeExtension devBindings(std::shared_ptr<DevSession> session);
 
 }  // namespace screenkit

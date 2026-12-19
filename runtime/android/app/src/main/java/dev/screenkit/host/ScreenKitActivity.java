@@ -124,14 +124,14 @@ public class ScreenKitActivity extends SDLActivity {
         if (!mBrokenLibraries) nativeReturnToScreen();
         // ScreenKit Go browses for dev servers while it is on screen.
         if (BuildConfig.SCREENKIT_GO && !mBrokenLibraries) {
-            if (mDiscovery == null) mDiscovery = new GoDiscovery(this);
+            if (mDiscovery == null) mDiscovery = LanDiscovery.create(this);
             mDiscovery.start();
         }
     }
 
     // ---- ScreenKit Go -----------------------------------------------------------
 
-    private GoDiscovery mDiscovery;
+    private LanDiscovery mDiscovery;
 
     private static native void nativeOpenDevServer(String url);
 

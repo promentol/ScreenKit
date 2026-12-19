@@ -172,6 +172,16 @@ android {
         }
     }
 
+    // ScreenKit Go's Java half (NsdManager discovery) lives with the rest of the
+    // development client in runtime/dev, and only a Go build compiles it.
+    if (screenkitGo) {
+        sourceSets {
+            main {
+                java.srcDirs += new File(repoRoot, 'runtime/dev/android/java').path
+            }
+        }
+    }
+
     androidResources {
         // Package every file of the app package, including ones whose names start
         // with '.' or '_', which aapt skips by default.
@@ -233,7 +243,7 @@ abstract class ScreenkitAssets extends DefaultTask {
     // writes a different app.skpkg from the same app sources.
     @InputFiles abstract ConfigurableFileCollection getPackagerSources()
     @Input abstract Property<Boolean> getBuildApp()
-    // ScreenKit Go's development client (runtime/js/dev-client.js), compiled
+    // ScreenKit Go's development client (runtime/dev/js/dev-client.js), compiled
     // beside the prelude; absent from the ordinary build.
     @Optional @InputFile abstract RegularFileProperty getDevClient()
     @OutputDirectory abstract DirectoryProperty getOutputDir()
@@ -322,7 +332,7 @@ def screenkitAssets = tasks.register('screenkitAssets', ScreenkitAssets) {
             exclude 'node_modules/**', 'dist/**', 'dist-screenkit/**', 'app.skpkg/**', 'app.skpkg.js'
         })
     }
-    if (screenkitGo) devClient = new File(repoRoot, 'runtime/js/dev-client.js')
+    if (screenkitGo) devClient = new File(repoRoot, 'runtime/dev/js/dev-client.js')
     // -Pscreenkit.skipAppBuild: bundle the app.skpkg already built.
     buildApp = !providers.gradleProperty('screenkit.skipAppBuild').isPresent()
     outputDir = layout.buildDirectory.dir('generated/screenkit/assets')

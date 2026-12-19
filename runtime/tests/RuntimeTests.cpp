@@ -30,6 +30,9 @@
 #include <screenkit/Instance.h>
 #include <screenkit/Runtime.h>
 #include <screenkit/Viewport.h>
+#if SCREENKIT_DEV_CLIENT
+#include <screenkit/dev/DevBindings.h>
+#endif
 
 #include "gfx/VendoredWebGL.h"
 #include "gfx/FrameStats.h"
@@ -10217,13 +10220,32 @@ void canvasRefused() {
            std::string("threw"));
 }
 
+// --- development: absent unless a host adds it ------------------------------
+
+/// A runtime nobody gave the dev bindings -- every release run, and every
+/// build without runtime/dev -- has no `__screenkit.dev`, and the shim's document keeps its own address.
+void devAbsent() {
+  auto runtime = screenkit::Runtime::create(testConfig());
+  CHECK(runtime != nullptr);
+  if (!runtime || !installDomShim(runtime)) return;
+  auto absent = runtime->evaluateSource(
+      "typeof __screenkit.dev + '|' + location.origin + '|' + location.href", "absent.js");
+  CHECK(absent.ok);
+  CHECK_EQ(absent.value, std::string("undefined|screenkit://|screenkit:/"));
+}
+
 #if SCREENKIT_DEV_CLIENT
-// --- the development client (bindings/Dev.h) ----------------------------------
+// --- the development client (runtime/dev) -------------------------------------
 
 screenkit::RuntimeConfig devConfig(const std::shared_ptr<screenkit::DevSession>& session) {
   screenkit::RuntimeConfig config = testConfig();
-  config.dev = session;
+  config.extensions.push_back(screenkit::devBindings(session));
   return config;
+}
+
+std::shared_ptr<screenkit::DevSession> devSession(std::string serverUrl, bool hasLauncher = false) {
+  return std::make_shared<screenkit::DevSession>(std::make_shared<screenkit::LaunchController>(),
+                                                 std::move(serverUrl), hasLauncher);
 }
 
 /// `__screenkit.dev`: evaluate hands back a module's function, a syntax error is
@@ -10231,7 +10253,7 @@ screenkit::RuntimeConfig devConfig(const std::shared_ptr<screenkit::DevSession>&
 /// cache belongs to the session -- a second runtime on it reads what the first
 /// stored.
 void devBindings() {
-  auto session = std::make_shared<screenkit::DevSession>("http://localhost:5173/");
+  auto session = devSession("http://localhost:5173/");
   auto first = screenkit::Runtime::create(devConfig(session));
   CHECK(first != nullptr);
   if (!first) return;
@@ -10256,18 +10278,18 @@ void devBindings() {
   CHECK(bad.ok);
   CHECK(bad.value.find("broken.js") != std::string::npos);
 
-  CHECK(!session->takeRequest());
+  CHECK(!session->launch()->takeRequest());
   CHECK(first->evaluateSource("__screenkit.dev.restart()", "restart.js").ok);
-  auto restart = session->takeRequest();
+  auto restart = session->launch()->takeRequest();
   CHECK(restart && restart->kind == screenkit::LaunchRequest::Kind::Restart);
-  CHECK(!session->takeRequest());
+  CHECK(!session->launch()->takeRequest());
 
   // open() asks for another server; a non-http URL is refused. home() without a
   // launcher is refused, and there is nothing to ask for.
   CHECK(first->evaluateSource("__screenkit.dev.open('http://10.0.0.2:5180/')", "open.js").ok);
-  auto opened = session->takeRequest();
-  CHECK(opened && opened->kind == screenkit::LaunchRequest::Kind::Dev);
-  CHECK(opened && opened->url == "http://10.0.0.2:5180/");
+  auto opened = session->launch()->takeRequest();
+  CHECK(opened && opened->kind == screenkit::LaunchRequest::Kind::Open);
+  CHECK(opened && opened->target == "http://10.0.0.2:5180/");
   auto refused = first->evaluateSource(
       "var r = [];"
       "try { __screenkit.dev.open('file:///etc/passwd'); } catch (e) { r.push('open refused'); }"
@@ -10276,7 +10298,7 @@ void devBindings() {
       "refused.js");
   CHECK(refused.ok);
   CHECK_EQ(refused.value, std::string("open refused,home refused|false"));
-  CHECK(!session->takeRequest());
+  CHECK(!session->launch()->takeRequest());
 
   CHECK(first->evaluateSource("__screenkit.dev.cache('module:/src/a.js', '{\"code\":\"x\"}');"
                               "__screenkit.dev.cache('module:/src/b.js', 'b')", "cache.js").ok);
@@ -10297,7 +10319,7 @@ void devBindings() {
 /// launcher's document keeps the package address (no serverUrl), and home()
 /// reaches the host.
 void devOpenHome() {
-  auto session = std::make_shared<screenkit::DevSession>(std::string(), /*hasLauncher=*/true);
+  auto session = devSession(std::string(), /*hasLauncher=*/true);
   auto runtime = screenkit::Runtime::create(devConfig(session));
   CHECK(runtime != nullptr);
   if (!runtime || !installDomShim(runtime)) return;
@@ -10306,26 +10328,14 @@ void devOpenHome() {
   CHECK(launcher.ok);
   CHECK_EQ(launcher.value, std::string("undefined|true|screenkit://"));
   CHECK(runtime->evaluateSource("__screenkit.dev.home()", "home.js").ok);
-  auto home = session->takeRequest();
-  CHECK(home && home->kind == screenkit::LaunchRequest::Kind::Launcher);
-}
-
-/// A runtime without a session -- every release run -- has no `__screenkit.dev`
-/// at all, and the shim's document keeps its own address.
-void devAbsent() {
-  auto runtime = screenkit::Runtime::create(testConfig());
-  CHECK(runtime != nullptr);
-  if (!runtime || !installDomShim(runtime)) return;
-  auto absent = runtime->evaluateSource(
-      "typeof __screenkit.dev + '|' + location.origin + '|' + location.href", "absent.js");
-  CHECK(absent.ok);
-  CHECK_EQ(absent.value, std::string("undefined|screenkit://|screenkit:/"));
+  auto home = session->launch()->takeRequest();
+  CHECK(home && home->kind == screenkit::LaunchRequest::Kind::Home);
 }
 
 /// In development the document is the dev server's: location is its URL, and
 /// a relative URL resolves against it, as in a browser tab on that server.
 void devLocation() {
-  auto session = std::make_shared<screenkit::DevSession>("http://192.168.1.20:5174/app/index.html");
+  auto session = devSession("http://192.168.1.20:5174/app/index.html");
   auto runtime = screenkit::Runtime::create(devConfig(session));
   CHECK(runtime != nullptr);
   if (!runtime || !installDomShim(runtime)) return;
@@ -10362,9 +10372,9 @@ const std::map<std::string, std::function<void()>>& cases() {
       {"console-levels", consoleLevels},
       {"bytecode-version-pin", bytecodeVersionPin},
       {"timers-ordering", timersOrdering},
+      {"dev-absent", devAbsent},
 #if SCREENKIT_DEV_CLIENT
       {"dev-bindings", devBindings},
-      {"dev-absent", devAbsent},
       {"dev-location", devLocation},
       {"dev-open-home", devOpenHome},
 #endif

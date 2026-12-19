@@ -3,10 +3,6 @@
 # launch anything else.
 
 set(_host_sources HostMain.mm PlatformLog.mm ../host/Host.cpp ../host/FramePacing.cpp)
-# ScreenKit Go's LAN browser, with the development client.
-if(SCREENKIT_DEV_CLIENT)
-  list(APPEND _host_sources Discovery.mm)
-endif()
 
 if(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
   list(APPEND _host_sources RemotePresses.mm)
@@ -25,8 +21,9 @@ target_compile_definitions(screenkit-host PRIVATE
 # bootstrap and refuses to run an app bundle without it. It also has to exist
 # before the tvOS POST_BUILD copy below runs.
 add_dependencies(screenkit-host screenkit-dom-shim)
+# The development client (runtime/dev), with ScreenKit Go's LAN browser.
 if(SCREENKIT_DEV_CLIENT)
-  add_dependencies(screenkit-host screenkit-dev-client)
+  target_link_libraries(screenkit-host PRIVATE screenkit-dev)
 endif()
 # ARC: the .mm sources are manual retain/release otherwise, which leaks the
 # window and the root view controller on every launch.

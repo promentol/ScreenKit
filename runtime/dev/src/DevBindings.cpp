@@ -1,5 +1,5 @@
 // Copyright (c) ScreenKit contributors. MIT.
-#include "bindings/Dev.h"
+#include <screenkit/dev/DevBindings.h>
 
 #include <string>
 #include <utility>
@@ -21,9 +21,7 @@ jsi::Function hostFunction(jsi::Runtime& rt, const char* name, unsigned params, 
   return jsi::Function::createFromHostFunction(rt, jsi::PropNameID::forAscii(rt, name), params, std::move(fn));
 }
 
-}  // namespace
-
-void installDev(jsi::Runtime& runtime, std::shared_ptr<DevSession> session) {
+void installDev(jsi::Runtime& runtime, const std::shared_ptr<DevSession>& session) {
   jsi::Object dev(runtime);
   // Only a runtime run against a dev server has one: the launcher is a package,
   // and its document keeps the package's own address.
@@ -80,7 +78,7 @@ void installDev(jsi::Runtime& runtime, std::shared_ptr<DevSession> session) {
   dev.setProperty(runtime, "restart",
       hostFunction(runtime, "restart", 0,
           [session](jsi::Runtime&, const jsi::Value&, const jsi::Value*, size_t) -> jsi::Value {
-            session->requestRestart();
+            session->launch()->requestRestart();
             return jsi::Value::undefined();
           }));
 
@@ -93,7 +91,7 @@ void installDev(jsi::Runtime& runtime, std::shared_ptr<DevSession> session) {
             if (url.rfind("http://", 0) != 0 && url.rfind("https://", 0) != 0) {
               throw jsi::JSError(rt, "__screenkit.dev.open takes an http(s) dev server URL, not \"" + url + "\"");
             }
-            session->request({LaunchRequest::Kind::Dev, std::move(url)});
+            session->launch()->requestOpen(std::move(url));
             return jsi::Value::undefined();
           }));
 
@@ -104,7 +102,7 @@ void installDev(jsi::Runtime& runtime, std::shared_ptr<DevSession> session) {
             if (!session->hasLauncher()) {
               throw jsi::JSError(rt, "__screenkit.dev.home: this host was started without a launcher");
             }
-            session->request({LaunchRequest::Kind::Launcher, {}});
+            session->launch()->requestHome();
             return jsi::Value::undefined();
           }));
 
@@ -133,6 +131,12 @@ void installDev(jsi::Runtime& runtime, std::shared_ptr<DevSession> session) {
 
   jsi::Object io = runtime.global().getPropertyAsObject(runtime, "__screenkit");
   io.setProperty(runtime, "dev", dev);
+}
+
+}  // namespace
+
+RuntimeExtension devBindings(std::shared_ptr<DevSession> session) {
+  return [session = std::move(session)](jsi::Runtime& runtime) { installDev(runtime, session); };
 }
 
 }  // namespace screenkit

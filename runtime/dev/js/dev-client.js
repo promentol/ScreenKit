@@ -10,7 +10,7 @@
 //   GET  /@screenkit/events        SSE: update, full-reload, error, custom
 //   POST /@screenkit/send          what the runner sends back
 //
-// From the host (runtime/core/src/bindings/Dev.h), `__screenkit.dev`:
+// From the host (runtime/dev/include/screenkit/dev/DevBindings.h), `__screenkit.dev`:
 //   evaluate(source, url)   how a module runs -- no JS eval, no Function
 //   restart()               a fresh runtime in the same window: a full reload
 //   cached/cache/forget     a store that outlives this runtime

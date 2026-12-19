@@ -32,7 +32,7 @@
 #include "media/MediaPlayer.h"
 #include "PlatformLog.h"
 #if SCREENKIT_DEV_CLIENT
-#include "Discovery.h"
+#include "AppleDiscovery.h"
 #endif
 
 #if TARGET_OS_OSX
@@ -450,7 +450,7 @@ int main(int argc, char* argv[]) {
           if (options.launcherPath.empty()) {
             std::fprintf(stderr,
                          "the ScreenKit Go launcher (launcher.skpkg) is not beside this binary; build "
-                         "apps/screenkit-go/launcher or pass --launcher <launcher.skpkg>\n");
+                         "apps/screenkit-go (screenkit build) or pass --launcher <launcher.skpkg>\n");
             return kRuntimeFailed;
           }
         }

@@ -14,14 +14,17 @@ import java.util.Map;
 /**
  * ScreenKit Go's LAN browser on Android: `_screenkit._tcp` dev servers, which
  * {@code @screenkit/vite-plugin} advertises while {@code vite dev} runs, found
- * with NsdManager and handed to the native host (runtime/android/jni/HostMain.cpp,
+ * with NsdManager and handed to the native side (runtime/dev/android/DiscoveryJni.cpp,
  * {@code nativeFound}/{@code nativeLost}), where the launcher reads them.
+ *
+ * Created by {@link LanDiscovery#create}, by name: the activity in the main
+ * source set never names this class, so a build without it still compiles.
  *
  * Only started in a ScreenKit Go build. NsdManager resolves one service at a
  * time before Android 14 (a second resolve fails with FAILURE_ALREADY_ACTIVE),
  * so resolves are queued and run one after another.
  */
-final class GoDiscovery {
+final class GoDiscovery implements LanDiscovery {
     private static final String TAG = "ScreenKitGo";
     private static final String SERVICE_TYPE = "_screenkit._tcp.";
 
@@ -30,11 +33,11 @@ final class GoDiscovery {
     private boolean resolving = false;
     private NsdManager.DiscoveryListener listener;
 
-    GoDiscovery(Context context) {
+    public GoDiscovery(Context context) {
         nsd = (NsdManager) context.getSystemService(Context.NSD_SERVICE);
     }
 
-    synchronized void start() {
+    @Override public synchronized void start() {
         if (listener != null || nsd == null) return;
         listener = new NsdManager.DiscoveryListener() {
             @Override public void onStartDiscoveryFailed(String type, int error) {
@@ -55,7 +58,7 @@ final class GoDiscovery {
         nsd.discoverServices(SERVICE_TYPE, NsdManager.PROTOCOL_DNS_SD, listener);
     }
 
-    synchronized void stop() {
+    @Override public synchronized void stop() {
         if (listener == null) return;
         try {
             nsd.stopServiceDiscovery(listener);

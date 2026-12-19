@@ -21,6 +21,7 @@
 #include <fstream>
 #include <mutex>
 #include <optional>
+#include <vector>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -29,7 +30,12 @@
 
 #include <screenkit/Input.h>
 #include <screenkit/Instance.h>
+#include <screenkit/Launch.h>
 #include <screenkit/Viewport.h>
+
+#if SCREENKIT_DEV_CLIENT
+#include <screenkit/dev/DevBindings.h>
+#endif
 
 #include "bundle/Package.h"
 #include "engine/Engine.h"
@@ -483,12 +489,22 @@ bool parseSize(const char* text, int& width, int& height) {
 /// thread, where AppKit requires it and Wayland expects it.
 namespace {
 
+/// What every session in one window shares: the queue that asks for the next
+/// one (screenkit/Launch.h), the bindings each runtime is given beyond the
+/// core's, and whether this is development -- where a failure leaves the window
+/// open to switch from, and Cmd+R reloads.
+struct Sessions {
+  std::shared_ptr<LaunchController> launch = std::make_shared<LaunchController>();
+  std::vector<RuntimeExtension> extensions;
+  bool development = false;
+};
+
 /// One runtime in the open window: created, given graphics, the prelude and the
 /// app, run until the window closes, the app fails, or -- in development -- JS
 /// asks for another session; then torn down to the window. Returns that request,
 /// or nothing to quit. `state.exitCode` says how it went.
 std::optional<LaunchRequest> runSession(WindowState& state, const std::string& path, const WindowOptions& options,
-                      const WindowPlatform& platform, const std::shared_ptr<DevSession>& dev) {
+                                        const WindowPlatform& platform, const Sessions& sessions) {
   RuntimeConfig config;
   config.name = kTag;
   // This page may embed `<iframe>` instances; each of those is given no registry
@@ -496,7 +512,7 @@ std::optional<LaunchRequest> runSession(WindowState& state, const std::string& p
   state.instances = makeInstanceRegistry();
   setInstanceEnvironment(*state.instances, options.domShimPath);
   config.instances = state.instances;
-  config.dev = dev;
+  config.extensions = sessions.extensions;
   state.runtime = Runtime::create(config);
   if (!state.runtime) {
     state.exitCode = kRuntimeFailed;
@@ -588,7 +604,7 @@ std::optional<LaunchRequest> runSession(WindowState& state, const std::string& p
   double nextFrameMs = static_cast<double>(SDL_GetTicksNS()) / 1.0e6;
   // A dev client that failed to evaluate still leaves the window to switch from;
   // anything else that failed ends the run.
-  bool running = result.ok || dev != nullptr;
+  bool running = result.ok || sessions.development;
   std::optional<LaunchRequest> next;
   while (running) {
     SDL_Event event;
@@ -627,9 +643,9 @@ std::optional<LaunchRequest> runSession(WindowState& state, const std::string& p
       }
       // Development: Cmd+R (Ctrl+R off Apple) reloads, as in a browser. Taken
       // here, before the app sees the key.
-      if (dev && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_R && !event.key.repeat &&
-          (event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) != 0) {
-        dev->requestRestart();
+      if (sessions.development && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_R &&
+          !event.key.repeat && (event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) != 0) {
+        sessions.launch->requestRestart();
         continue;
       }
       if (state.input->handleEvent(event)) continue;
@@ -641,7 +657,7 @@ std::optional<LaunchRequest> runSession(WindowState& state, const std::string& p
     }
     if (!running) break;
 
-    if (dev && (next = dev->takeRequest())) break;
+    if ((next = sessions.launch->takeRequest())) break;
     // A failure the app reported ends the run, whatever it still has scheduled.
     if (appFailed(state.runtime)) {
       state.exitCode = kBundleFailed;
@@ -693,19 +709,24 @@ int runWindowed(const std::string& path, const WindowOptions& options, const Win
     return kGraphicsFailed;
   }
 
-  // Development: one session for the whole run, so what it caches outlives each
-  // runtime. Without a dev server or a launcher there is none, and no runtime
-  // gets `__screenkit.dev`.
+  // Every session in this window. In development (runtime/dev) one DevSession
+  // for the whole run, so what it caches outlives each runtime; without a dev
+  // server or a launcher there is none, and no runtime gets `__screenkit.dev`.
+  Sessions sessions;
+#if SCREENKIT_DEV_CLIENT
   const bool go = !options.launcherPath.empty();
   std::shared_ptr<DevSession> dev;
   if (!options.devServer.empty() || go) {
-    dev = std::make_shared<DevSession>(options.devServer, go);
+    dev = std::make_shared<DevSession>(sessions.launch, options.devServer, go);
     dev->setDirectory(options.devServers);
     dev->setDevice(options.device);
+    sessions.extensions.push_back(devBindings(dev));
+    sessions.development = true;
     log(LogLevel::Log, kTag,
         std::string("development: ") + (options.devServer.empty() ? "ScreenKit Go launcher" : options.devServer) +
             " (Cmd+R reloads)");
   }
+#endif
 
   WindowState state;
   std::string error;
@@ -716,37 +737,41 @@ int runWindowed(const std::string& path, const WindowOptions& options, const Win
     return kGraphicsFailed;
   }
 
-  // What each session runs: the app itself, or in development the launcher or
-  // the dev client. A switch is a fresh runtime in the same window: nothing of
-  // the last one -- listeners, timers, GL objects, singletons -- survives.
-  LaunchRequest current{dev && options.devServer.empty() ? LaunchRequest::Kind::Launcher : LaunchRequest::Kind::Dev,
-                        options.devServer};
+  // What each session runs: Home is the app itself (ScreenKit Go's is the
+  // launcher), Open a target in its place -- in development a dev server, run
+  // through the dev client. A switch is a fresh runtime in the same window:
+  // nothing of the last one -- listeners, timers, GL objects, singletons --
+  // survives.
+  LaunchRequest current{LaunchRequest::Kind::Home, {}};
+#if SCREENKIT_DEV_CLIENT
+  if (!options.devServer.empty()) current = {LaunchRequest::Kind::Open, options.devServer};
+#endif
   unsigned switches = 0;
   for (;;) {
     std::string target = path;
-    if (dev) {
-      if (current.kind == LaunchRequest::Kind::Launcher) {
-        dev->setServerUrl(std::string());
-        target = options.launcherPath;
-      } else {
+    if (current.kind == LaunchRequest::Kind::Open) {
+      target = current.target;
+#if SCREENKIT_DEV_CLIENT
+      if (dev && (target.rfind("http://", 0) == 0 || target.rfind("https://", 0) == 0)) {
         target = options.devClientPath;
       }
+#endif
     }
-    std::optional<LaunchRequest> next = runSession(state, target, options, platform, dev);
+#if SCREENKIT_DEV_CLIENT
+    else if (go) {
+      target = options.launcherPath;
+    }
+    if (dev) dev->enter(current.kind == LaunchRequest::Kind::Open ? current.target : std::string());
+#endif
+    std::optional<LaunchRequest> next = runSession(state, target, options, platform, sessions);
     if (!next) break;
     state.exitCode = kOk;
-    if (next->kind == LaunchRequest::Kind::Dev) {
-      // Another server's modules are not this one's.
-      if (next->url != dev->serverUrl()) dev->clearCache();
-      dev->setServerUrl(next->url);
-      current = *next;
-    } else if (next->kind == LaunchRequest::Kind::Launcher) {
-      current = *next;
-    }
-    const char* what = current.kind == LaunchRequest::Kind::Launcher ? "launcher" : current.url.c_str();
+    if (next->kind != LaunchRequest::Kind::Restart) current = *next;
+    const std::string what = current.kind == LaunchRequest::Kind::Home ? std::string("home") : current.target;
     log(LogLevel::Log, kTag,
-        std::string("development: ") + (next->kind == LaunchRequest::Kind::Restart ? "restart " : "switch ") +
-            std::to_string(++switches) + " -> " + what);
+        std::string(sessions.development ? "development: " : "") +
+            (next->kind == LaunchRequest::Kind::Restart ? "restart " : "switch ") + std::to_string(++switches) +
+            " -> " + what);
   }
 
   closeWindow(state, platform);

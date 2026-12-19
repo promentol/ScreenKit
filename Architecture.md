@@ -68,7 +68,8 @@ runtime/js/dom-shim.js  elements · events · CSS subset  (+ vendored expo-gl We
 ──────────────────────────────────────────────────────────────────────
 JSI bindings            SharedObject / EventEmitter — no bridge, no JSON
 ──────────────────────────────────────────────────────────────────────
-runtime/core            sdl · hermes · gl · compositor · media · io · bundle
+runtime/core            sdl · hermes · gl · compositor · media · io · bundle · launch
+  + runtime/dev         development only: __screenkit.dev · dev client · discovery
 ──────────────────────────────────────────────────────────────────────
 runtime/platform        Apple (Swift/ObjC++) · Android (Java/JNI) · Linux (C++)
 ──────────────────────────────────────────────────────────────────────
@@ -526,6 +527,27 @@ run the full release pipeline on every change rather than only at ship time. Rea
 divergence between a Metro dev bundle and a release `.hbc`, and it is a well-known source of
 late-breaking surprises.
 
+### 6.5 Where the dev code lives, and what OTA shares with it
+
+Everything that exists only for development is `runtime/dev`, a library of its own linked into a
+host only when `SCREENKIT_DEV_CLIENT` is on: `__screenkit.dev` (evaluating source the dev server
+transformed, the module cache that survives restarts), `dev-client.js` (Vite's `ModuleRunner`, the
+error overlay, the dev menu, log forwarding) and ScreenKit Go's LAN discovery (`dns_sd` on Apple,
+`NsdManager` on Android). The core has no dev code and no `SCREENKIT_DEV_CLIENT` switch; a release
+host built without the library has none of its symbols, and `dev-absent` checks that a runtime
+nobody gave the bindings has no `__screenkit.dev`.
+
+The core keeps the two generic pieces dev needed, because an over-the-air update (M12) needs them
+too:
+
+- **`RuntimeConfig::extensions`** — how a host gives a runtime bindings the core does not have. The
+  dev client's are one; an updater's would be another.
+- **`screenkit/Launch.h`** — `LaunchController`, the queue a host's loop takes "run this next, in
+  the same window" from: Restart, Open a target, or Home (the host's own first target). Dev opens
+  an http(s) dev server, which only a dev host resolves (through the dev client); OTA will open a
+  verified package from its cache, which goes through the same package gate as the bundled app —
+  and so can just as well be what an `<iframe src>` names. Nothing in it evaluates source.
+
 ---
 
 ## 7. Text: MSDF atlases, and canvas text through SDL3_ttf
@@ -810,7 +832,9 @@ ScreenKit/
 │
 ├── runtime/                        # small native shell — no per-app build
 │   ├── core/src/{sdl,hermes,gl,compositor,media,io,bundle}/   (networking: core/src/net/)
-│   ├── core/include/screenkit/     # the narrow handle API exposed to JS
+│   ├── core/include/screenkit/     # the narrow handle API exposed to JS; Launch.h: switching sessions
+│   ├── dev/                        # development only, never in a release host (SCREENKIT_DEV_CLIENT):
+│   │                               #   __screenkit.dev, dev-client.js, LAN discovery (apple/, android/)
 │   ├── apple/                      # Swift + ObjC++ — tvOS & macOS
 │   ├── android/                    # Gradle app: Java SDLActivity shell + libscreenkit.so (JNI) — no Kotlin
 │   ├── linux/                      # builds libscreenkit.so, system-shared
@@ -827,7 +851,7 @@ ScreenKit/
 │
 ├── apps/                           # things that are not examples and not packages
 │   ├── docs/                       # the documentation site (Astro Starlight)
-│   ├── screenkit-go/               # planned: dev client + runtimeVersions.json
+│   ├── screenkit-go/               # ScreenKit Go's launcher (a Blits app); its native half is runtime/dev
 │   └── test-suite/                 # planned: on-device JS conformance suite
 │
 ├── examples/                       # real apps, and the device test fleet

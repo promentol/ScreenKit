@@ -19,7 +19,7 @@
 //
 // Plain HTTP and SSE rather than a WebSocket of its own: the runtime has fetch
 // and EventSource on every platform, and a second socket server would have to
-// share Vite's upgrade handler. runtime/js/dev-client.js is the other side.
+// share Vite's upgrade handler. runtime/dev/js/dev-client.js is the other side.
 
 import { readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'

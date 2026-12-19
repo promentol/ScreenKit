@@ -3465,7 +3465,7 @@
   // other part of the address is empty rather than invented, and a navigation
   // that would leave the document is ignored with a warning.
   //
-  // In development (`screenkit dev`, runtime/core/include/screenkit/Dev.h) the
+  // In development (`screenkit dev`, runtime/dev/include/screenkit/dev/DevSession.h) the
   // document is the dev server's: its URL is the address, so `fetch('/x')`,
   // `new URL(src, location.href)` and every relative asset reach the server
   // that is serving the app, exactly as in a browser tab on it.

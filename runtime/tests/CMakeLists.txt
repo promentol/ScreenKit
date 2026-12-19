@@ -155,6 +155,9 @@ add_dependencies(screenkit-runtime-tests screenkit-fixtures screenkit-dom-shim s
 # The Shaka-shaped player the media rows drive, compiled beside the prelude.
 target_compile_definitions(screenkit-runtime-tests PRIVATE SCREENKIT_SHAKA_HBC="${SCREENKIT_SHAKA_HBC}")
 target_link_libraries(screenkit-runtime-tests PRIVATE screenkit-core)
+if(SCREENKIT_DEV_CLIENT)
+  target_link_libraries(screenkit-runtime-tests PRIVATE screenkit-dev)
+endif()
 # The commit the ANGLE headers were checked out at (manifest angle.headers.ref).
 # gl-context compares it with the one the linked libraries report.
 target_compile_definitions(screenkit-runtime-tests PRIVATE
@@ -349,9 +352,11 @@ set(SCREENKIT_TEST_CASES
   canvas-2d-no-layer
   canvas-refused)
 
-# The development client's bindings (bindings/Dev.h), where the build has them.
+# dev-absent runs in every build: a runtime nobody gave the dev bindings has no
+# `__screenkit.dev`. The rest need runtime/dev.
+list(APPEND SCREENKIT_TEST_CASES dev-absent)
 if(SCREENKIT_DEV_CLIENT)
-  list(APPEND SCREENKIT_TEST_CASES dev-bindings dev-absent dev-location dev-open-home)
+  list(APPEND SCREENKIT_TEST_CASES dev-bindings dev-location dev-open-home)
 endif()
 
 foreach(case IN LISTS SCREENKIT_TEST_CASES)

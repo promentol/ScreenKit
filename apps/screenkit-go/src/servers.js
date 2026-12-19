@@ -1,7 +1,7 @@
 // What the launcher knows about the dev servers on the LAN, kept apart from the
 // UI so it can be tested without a renderer.
 //
-// The host finds servers (`_screenkit._tcp`, runtime/apple/Discovery.mm and the
+// The host finds servers (`_screenkit._tcp`, runtime/dev/apple/Discovery.mm and the
 // Android NsdManager browser) and `__screenkit.dev.servers()` hands back what it
 // has found. For each one the launcher also joins the server's lobby
 // (/@screenkit/lobby, SSE): that is how this TV shows up in the `screenkit dev`

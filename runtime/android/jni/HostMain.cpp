@@ -45,6 +45,7 @@
 
 #include <screenkit/Input.h>
 #include <screenkit/Instance.h>
+#include <screenkit/Launch.h>
 #include <screenkit/Log.h>
 #include <screenkit/Runtime.h>
 #include <screenkit/Viewport.h>
@@ -54,6 +55,11 @@
 #include "media/MediaPlayer.h"
 #include "media/MediaPlayerAndroid.h"
 #include "net/NetServiceAndroid.h"
+#if SCREENKIT_DEV_CLIENT
+#include <screenkit/dev/DevBindings.h>
+
+#include "AndroidDiscovery.h"
+#endif
 
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL_main.h>
@@ -70,12 +76,13 @@ struct LaunchOptions {
   int height = 0;
   std::string capture;
   std::string captureDelayMs;
-  // ScreenKit Go (screenkit/Dev.h): `package` is the launcher, `devClient` the
+  // ScreenKit Go (runtime/dev): `package` is the launcher, `devClient` the
   // development client, and `dev` a dev server to open at once.
   bool go = false;
   std::string devClient;
   std::string dev;
-  screenkit::DeviceInfo device;
+  std::string deviceId;
+  std::string deviceName;
 };
 
 /// argv as ScreenKitActivity.getArguments() builds it. argv[0] is SDL's
@@ -104,9 +111,9 @@ bool parseArguments(int argc, char* argv[], LaunchOptions& out, std::string& err
     } else if (arg == "--dev" && hasValue) {
       out.dev = argv[++i];
     } else if (arg == "--device-id" && hasValue) {
-      out.device.id = argv[++i];
+      out.deviceId = argv[++i];
     } else if (arg == "--device-name" && hasValue) {
-      out.device.name = argv[++i];
+      out.deviceName = argv[++i];
     } else {
       error = "unknown launch argument \"" + arg + "\"";
       return false;
@@ -122,7 +129,6 @@ bool parseArguments(int argc, char* argv[], LaunchOptions& out, std::string& err
       error = "--go needs --dev-client: the APK carries no development client";
       return false;
     }
-    out.device.platform = "android";
 #else
     error = "this APK was built without the development client (SCREENKIT_DEV_CLIENT); build it with -Pscreenkit.go";
     return false;
@@ -214,7 +220,7 @@ std::shared_ptr<Lifecycle> currentLifecycle() {
 
 /// One runtime and what hangs off it. A plain launch has one for the life of
 /// the activity; ScreenKit Go replaces it whenever JS asks for another session
-/// (screenkit/Dev.h) -- the window stays, everything here goes.
+/// (screenkit/Launch.h) -- the window stays, everything here goes.
 struct Session {
   std::shared_ptr<screenkit::Runtime> runtime;
   // The `<iframe>` instances this page has embedded (screenkit/Instance.h):
@@ -260,10 +266,14 @@ struct HostState {
   SDL_Window* window = nullptr;
   std::shared_ptr<Lifecycle> lifecycle = std::make_shared<Lifecycle>();
   std::unique_ptr<Session> session;
-  // ScreenKit Go: the development session every runtime shares, and what runs
-  // now -- the launcher, or the development client against a dev server.
+  // What asks for another session in this window (screenkit/Launch.h), and
+  // what runs now: Home is the bundled package, Open a target in its place.
+  std::shared_ptr<screenkit::LaunchController> launch = std::make_shared<screenkit::LaunchController>();
+  screenkit::LaunchRequest current{screenkit::LaunchRequest::Kind::Home, {}};
+#if SCREENKIT_DEV_CLIENT
+  // ScreenKit Go: the development session every runtime shares.
   std::shared_ptr<screenkit::DevSession> dev;
-  screenkit::LaunchRequest current;
+#endif
 
   ~HostState() {
     {
@@ -275,11 +285,25 @@ struct HostState {
   }
 };
 
-// ScreenKit Go: what the LAN browser (dev.screenkit.host.GoDiscovery) has found,
-// for every session's launcher; and the session, for an `open` from an intent.
-std::shared_ptr<screenkit::ServerDirectory> gServers = std::make_shared<screenkit::ServerDirectory>();
-std::mutex gDevMutex;
-std::weak_ptr<screenkit::DevSession> gDev;  // guarded by gDevMutex
+// The running host's launch queue, for a request that arrives from Java (a
+// `dev` intent extra to ScreenKit Go).
+std::mutex gLaunchMutex;
+std::weak_ptr<screenkit::LaunchController> gLaunch;  // guarded by gLaunchMutex
+
+/// In development (ScreenKit Go) the dev client reports its own failures on
+/// screen and the launcher is a menu away, so a failure does not end the app.
+bool developing(const HostState& state) {
+#if SCREENKIT_DEV_CLIENT
+  return state.dev != nullptr;
+#else
+  (void)state;
+  return false;
+#endif
+}
+
+bool isDevServerUrl(const std::string& target) {
+  return target.rfind("http://", 0) == 0 || target.rfind("https://", 0) == 0;
+}
 
 /// Window + GL surface + `gl` global, in that order. ES 3 first: WebGL2 needs
 /// it, and a device that has it gets it. A device without an ES 3 config fails
@@ -460,7 +484,9 @@ bool startSession(HostState& state, const std::string& path, std::string& error)
   session->instances = screenkit::makeInstanceRegistry();
   screenkit::setInstanceEnvironment(*session->instances, state.options.domShim);
   config.instances = session->instances;
-  config.dev = state.dev;
+#if SCREENKIT_DEV_CLIENT
+  if (state.dev) config.extensions.push_back(screenkit::devBindings(state.dev));
+#endif
   session->runtime = screenkit::Runtime::create(config);
   if (!session->runtime) {
     error = "runtime failed to start";
@@ -510,12 +536,13 @@ bool startSession(HostState& state, const std::string& path, std::string& error)
   return true;
 }
 
-/// What a ScreenKit Go session runs: the launcher package, or the development
-/// client against the session's dev server.
+/// What the current session runs: the bundled package (ScreenKit Go's is the
+/// launcher), a package another one opened, or -- with the development client
+/// -- the dev client against a dev server.
 std::string targetFor(const HostState& state) {
-  if (!state.dev) return state.options.package;
-  return state.current.kind == screenkit::LaunchRequest::Kind::Launcher ? state.options.package
-                                                                        : state.options.devClient;
+  if (state.current.kind != screenkit::LaunchRequest::Kind::Open) return state.options.package;
+  if (isDevServerUrl(state.current.target)) return developing(state) ? state.options.devClient : std::string();
+  return state.current.target;
 }
 
 }  // namespace
@@ -551,17 +578,22 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
 
   // ScreenKit Go: one development session for the activity's life, starting in
   // the launcher -- or at once in a dev server an intent named.
+#if SCREENKIT_DEV_CLIENT
   if (options.go) {
-    state->dev = std::make_shared<screenkit::DevSession>(options.dev, /*hasLauncher=*/true);
-    state->dev->setDirectory(gServers);
-    state->dev->setDevice(options.device);
-    state->current = options.dev.empty()
-                         ? screenkit::LaunchRequest{screenkit::LaunchRequest::Kind::Launcher, {}}
-                         : screenkit::LaunchRequest{screenkit::LaunchRequest::Kind::Dev, options.dev};
-    std::lock_guard<std::mutex> lock(gDevMutex);
-    gDev = state->dev;
+    state->dev = std::make_shared<screenkit::DevSession>(state->launch, std::string(), /*hasLauncher=*/true);
+    state->dev->setDirectory(screenkit::android::serverDirectory());
+    state->dev->setDevice({options.deviceId, options.deviceName, "android"});
+    if (!options.dev.empty()) {
+      state->current = {screenkit::LaunchRequest::Kind::Open, options.dev};
+      state->dev->enter(options.dev);
+    }
     screenkit::log(screenkit::LogLevel::Log, kTag,
                    "ScreenKit Go: " + (options.dev.empty() ? std::string("launcher") : options.dev));
+  }
+#endif
+  {
+    std::lock_guard<std::mutex> lock(gLaunchMutex);
+    gLaunch = state->launch;
   }
 
   if (!startSession(*state, targetFor(*state), error)) {
@@ -591,10 +623,10 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     session.bundleThread.join();
     if (!session.bundleResult.ok) {
       screenkit::log(screenkit::LogLevel::Error, kTag, session.bundleResult.error);
-      if (!state->dev) return SDL_APP_FAILURE;
+      if (!developing(*state)) return SDL_APP_FAILURE;
     }
   }
-  if (!state->dev && appFailed(session.runtime)) return SDL_APP_FAILURE;
+  if (!developing(*state) && appFailed(session.runtime)) return SDL_APP_FAILURE;
 
   // window.close(): the activity finishes, as any TV app leaving does.
   if (session.closeRequested->exchange(false)) {
@@ -602,31 +634,27 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     return SDL_APP_SUCCESS;
   }
 
-  // ScreenKit Go: another session, in the same window -- a restart, a dev server
-  // the launcher (or a terminal, or an intent) opened, or back to the launcher.
-  if (state->dev) {
-    if (std::optional<screenkit::LaunchRequest> next = state->dev->takeRequest()) {
-      if (next->kind == screenkit::LaunchRequest::Kind::Dev) {
-        if (next->url != state->dev->serverUrl()) state->dev->clearCache();
-        state->dev->setServerUrl(next->url);
-        state->current = *next;
-      } else if (next->kind == screenkit::LaunchRequest::Kind::Launcher) {
-        state->dev->setServerUrl(std::string());
-        state->current = *next;
-      }
-      screenkit::log(screenkit::LogLevel::Log, kTag,
-                     std::string("ScreenKit Go: ") +
-                         (next->kind == screenkit::LaunchRequest::Kind::Restart ? "restart" : "switch") + " -> " +
-                         (state->current.kind == screenkit::LaunchRequest::Kind::Launcher ? "launcher"
-                                                                                          : state->current.url));
-      state->session.reset();
-      std::string error;
-      if (!startSession(*state, targetFor(*state), error)) {
-        screenkit::log(screenkit::LogLevel::Error, kTag, error);
-        return SDL_APP_FAILURE;
-      }
-      return SDL_APP_CONTINUE;
+  // Another session, in the same window (screenkit/Launch.h): in ScreenKit Go a
+  // restart, a dev server the launcher (or a terminal, or an intent) opened, or
+  // back to the launcher.
+  if (std::optional<screenkit::LaunchRequest> next = state->launch->takeRequest()) {
+    if (next->kind != screenkit::LaunchRequest::Kind::Restart) state->current = *next;
+    const bool home = state->current.kind == screenkit::LaunchRequest::Kind::Home;
+#if SCREENKIT_DEV_CLIENT
+    if (state->dev) state->dev->enter(home ? std::string() : state->current.target);
+#endif
+    screenkit::log(screenkit::LogLevel::Log, kTag,
+                   std::string(next->kind == screenkit::LaunchRequest::Kind::Restart ? "restart" : "switch") +
+                       " -> " + (home ? std::string("home") : state->current.target));
+    state->session.reset();
+    std::string error;
+    const std::string target = targetFor(*state);
+    if (target.empty() || !startSession(*state, target, error)) {
+      screenkit::log(screenkit::LogLevel::Error, kTag,
+                     target.empty() ? "cannot open " + state->current.target + ": no development client" : error);
+      return SDL_APP_FAILURE;
     }
+    return SDL_APP_CONTINUE;
   }
 
   if (state->lifecycle->returnPending.exchange(false)) returnToScreen(*state->lifecycle);
@@ -756,73 +784,33 @@ JNIEXPORT void JNICALL Java_dev_screenkit_host_ScreenKitActivity_nativeReturnToS
 
 // ---- ScreenKit Go, from Java ---------------------------------------------------
 //
-// dev.screenkit.host.GoDiscovery (NsdManager) reports `_screenkit._tcp` services
-// as it resolves and loses them; ScreenKitActivity forwards a `dev` extra that
-// arrives while the app is already running. Both are inert in a build without
-// the development client: nothing reads the directory, and no session exists.
+// ScreenKitActivity forwards a `dev` extra that arrives while ScreenKit Go is
+// already running. LAN discovery's JNI half is runtime/dev/android.
 
-namespace {
-
-std::string javaString(JNIEnv* env, jstring value) {
-  if (value == nullptr) return std::string();
-  const char* chars = env->GetStringUTFChars(value, nullptr);
-  std::string out = chars != nullptr ? chars : "";
-  if (chars != nullptr) env->ReleaseStringUTFChars(value, chars);
-  return out;
-}
-
-}  // namespace
-
-JNIEXPORT void JNICALL Java_dev_screenkit_host_GoDiscovery_nativeFound(JNIEnv* env, jclass, jstring name,
-                                                                        jstring host, jint port,
-                                                                        jobjectArray keys,
-                                                                        jobjectArray values) {
-  screenkit::DevServer server;
-  server.name = javaString(env, name);
-  server.host = javaString(env, host);
-  server.port = port;
-  const jsize count = keys != nullptr ? env->GetArrayLength(keys) : 0;
-  for (jsize i = 0; i < count; ++i) {
-    auto key = static_cast<jstring>(env->GetObjectArrayElement(keys, i));
-    auto value = static_cast<jstring>(env->GetObjectArrayElement(values, i));
-    server.txt[javaString(env, key)] = javaString(env, value);
-    env->DeleteLocalRef(key);
-    env->DeleteLocalRef(value);
-  }
-  // The advertiser's own LAN URL when it sent one; otherwise the resolved
-  // address, which on Android is already an IP.
-  auto url = server.txt.find("url");
-  if (url != server.txt.end() && !url->second.empty()) {
-    server.url = url->second;
-  } else {
-    auto path = server.txt.find("path");
-    server.url = "http://" + server.host + ":" + std::to_string(server.port) +
-                 (path != server.txt.end() ? path->second : std::string("/"));
-  }
-  screenkit::log(screenkit::LogLevel::Log, kTag, "ScreenKit Go found " + server.name + " at " + server.url);
-  gServers->put(std::move(server));
-}
-
-JNIEXPORT void JNICALL Java_dev_screenkit_host_GoDiscovery_nativeLost(JNIEnv* env, jclass, jstring name) {
-  const std::string lost = javaString(env, name);
-  gServers->remove(lost);
-  screenkit::log(screenkit::LogLevel::Log, kTag, "ScreenKit Go lost " + lost);
-}
-
-/// A `dev` extra on an intent to the running app: open that dev server.
+/// A `dev` extra on an intent to the running app: open that dev server. Only
+/// with the development client; a release APK never calls this.
 JNIEXPORT void JNICALL Java_dev_screenkit_host_ScreenKitActivity_nativeOpenDevServer(JNIEnv* env, jclass,
                                                                                     jstring url) {
-  std::shared_ptr<screenkit::DevSession> dev;
-  {
-    std::lock_guard<std::mutex> lock(gDevMutex);
-    dev = gDev.lock();
+  std::string target;
+  if (url != nullptr) {
+    const char* chars = env->GetStringUTFChars(url, nullptr);
+    if (chars != nullptr) {
+      target = chars;
+      env->ReleaseStringUTFChars(url, chars);
+    }
   }
-  const std::string target = javaString(env, url);
-  if (!dev) {
-    screenkit::log(screenkit::LogLevel::Warn, kTag, "not ScreenKit Go, or not started yet: ignoring dev " + target);
+#if SCREENKIT_DEV_CLIENT
+  std::shared_ptr<screenkit::LaunchController> launch;
+  {
+    std::lock_guard<std::mutex> lock(gLaunchMutex);
+    launch = gLaunch.lock();
+  }
+  if (launch && isDevServerUrl(target)) {
+    launch->requestOpen(target);
     return;
   }
-  dev->request({screenkit::LaunchRequest::Kind::Dev, target});
+#endif
+  screenkit::log(screenkit::LogLevel::Warn, kTag, "not ScreenKit Go, or not started yet: ignoring dev " + target);
 }
 
 }  // extern "C"

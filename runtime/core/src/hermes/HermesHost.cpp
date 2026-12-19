@@ -10,9 +10,6 @@
 #include <utility>
 
 #include "../bindings/Console.h"
-#if SCREENKIT_DEV_CLIENT
-#include "../bindings/Dev.h"
-#endif
 #include "../bindings/Gamepads.h"
 #include "../bindings/HostIO.h"
 #include "../bindings/Canvas.h"
@@ -159,11 +156,9 @@ void HermesHost::threadMain() {
       installRejectionTracker(*runtime_, config_.name);
       installTimerBindings(*runtime_, loop_);
       installHostIO(*runtime_, failures_);
-#if SCREENKIT_DEV_CLIENT
-      // Development only, and only for a runtime the host gave a session: a
-      // release build has no installDev at all (RuntimeConfig::dev).
-      if (config_.dev) installDev(*runtime_, config_.dev);
-#endif
+      // What the host adds beyond the core (RuntimeConfig::extensions): the dev
+      // client's bindings in a development build, nothing in a release one.
+      for (const RuntimeExtension& extension : config_.extensions) extension(*runtime_);
       // Every `<canvas>` after the page's own frame: its own GL context and its
       // own compositor layer (Architecture.md 3.1). Installed unconditionally --
       // `create` answers null where there is nothing to composite over, which is

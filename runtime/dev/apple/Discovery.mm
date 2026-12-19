@@ -1,5 +1,5 @@
 // Copyright (c) ScreenKit contributors. MIT.
-#include "Discovery.h"
+#include "AppleDiscovery.h"
 
 #import <Foundation/Foundation.h>
 #include <TargetConditionals.h>

@@ -19,11 +19,14 @@
 #include <SDL3/SDL_events.h>
 #include <jsi/jsi.h>
 
-#include <screenkit/Dev.h>
 #include <screenkit/Instance.h>
 #include <screenkit/Log.h>
 
 namespace screenkit {
+
+/// A host-provided binding: installs something on `__screenkit` (or anywhere
+/// else) on the runtime's JS thread. See RuntimeConfig::extensions.
+using RuntimeExtension = std::function<void(facebook::jsi::Runtime&)>;
 
 /// The one rule of this runtime: a single thread owns the `jsi::Runtime`, and
 /// every touch of it goes through this executor. No mutex guards the runtime and
@@ -94,11 +97,12 @@ struct RuntimeConfig {
   /// what makes `window.parent === window` true there, as it is in a browser.
   std::shared_ptr<InstanceChannel> parent;
 
-  /// A development session (screenkit/Dev.h): installs `__screenkit.dev`, the
-  /// only capability that exists solely for development. Null -- the default,
-  /// and always so in a release host -- means it is not installed at all. A
-  /// build configured without SCREENKIT_DEV_CLIENT ignores it.
-  std::shared_ptr<DevSession> dev;
+  /// Bindings a host adds beyond the core's own, each run once on the JS
+  /// thread after the core's bindings are installed and before any script: how
+  /// a capability the core does not have reaches JS -- the development client's
+  /// `__screenkit.dev` (runtime/dev, never in a release host), and later an
+  /// over-the-air updater's. Empty, the default, adds nothing.
+  std::vector<RuntimeExtension> extensions;
 };
 
 /// Builds a native module's JS value. Runs on the JS thread, and only when JS
