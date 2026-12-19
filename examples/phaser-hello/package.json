@@ -8,7 +8,10 @@
     "dev": "vite",
     "build": "vite build",
     "preview": "vite preview",
-    "build:screenkit": "vite build --config vite.screenkit.config.js && screenkit bundle"
+    "build:screenkit": "screenkit build",
+    "screenkit:dev": "screenkit dev",
+    "screenkit:build": "screenkit build",
+    "screenkit:run": "screenkit run macos"
   },
   "dependencies": {
     "phaser": "^4.2.1"

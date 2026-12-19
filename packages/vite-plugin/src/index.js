@@ -58,6 +58,7 @@ import { shakaOnScreenKit } from './shaka.js'
 
 export { BLITS_CONTAIN_FIT, blitsFitsTheDrawable, hermesBitExactQuadCopy, lightningOnScreenKit } from './lightning.js'
 export { resolveScreenkitShaka, SHAKA_IMPORT, shakaOnScreenKit } from './shaka.js'
+export { loadAppConfig } from './config.js'
 
 export const DEFAULT_OUT_DIR = 'dist-screenkit'
 

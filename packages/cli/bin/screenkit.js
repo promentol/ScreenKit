@@ -1,69 +1,49 @@
 #!/usr/bin/env node
 // screenkit -- the ScreenKit command line.
 //
-//   screenkit bundle [dist] [--out app.skpkg] [--spidermonkey[=source|lazy|eager]]
+//   screenkit init          add ScreenKit to an existing app
+//   screenkit build         the app's bundler + its ScreenKit config -> app.skpkg
+//   screenkit run macos     build, then run the package in a ScreenKit window
+//   screenkit bundle        pack a finished build into a .skpkg
 //
-// Only `bundle` exists today; Architecture.md 11 lists run, deploy and doctor as
-// later work.
+// Every command but `bundle` works through the bundler the project already uses
+// (src/bundlers/); none of them brings a bundler of its own.
 
-import { BundleError, DEFAULT_DIST, DEFAULT_OUT, SPIDERMONKEY_MODES, bundle } from '../src/bundle.js'
+import { isReported } from '../src/errors.js'
 
-const USAGE = `usage: screenkit bundle [dist] [--out <package>] [--spidermonkey[=<mode>]]
+const COMMANDS = {
+  init: () => import('../src/commands/init.js'),
+  build: () => import('../src/commands/build.js'),
+  run: () => import('../src/commands/run.js'),
+  bundle: () => import('../src/commands/bundle.js'),
+}
 
-  Turn a finished ScreenKit Vite build into a .skpkg package directory.
+const USAGE = `usage: screenkit <command> [options]
 
-  dist                  the build output (default: ${DEFAULT_DIST})
-  --out <dir>           where to write the package (default: ${DEFAULT_OUT})
-  --spidermonkey[=m]    also carry what a SpiderMonkey host runs: source (app.js), lazy
-                        (+ app.stencil, the default) or eager (+ app.stencil with every
-                        function compiled). The stencil is compiled in Docker.
-                        SCREENKIT_SPIDERMONKEY=<mode> does the same from an npm script.`
+  init           add ScreenKit to an existing app (config, scripts, .gitignore)
+  build          build with the app's bundler and pack app.skpkg
+  run <platform> build, then run the package in a ScreenKit host (macos)
+  bundle [dist]  pack a finished ScreenKit build into a .skpkg
 
-function usage(message) {
-  if (message) console.error(`screenkit: ${message}`)
+  screenkit <command> --help   for a command's options`
+
+const [command, ...args] = process.argv.slice(2)
+if (!command || command === '--help' || command === '-h' || command === 'help') {
+  console.log(USAGE)
+  process.exit(command ? 0 : 2)
+}
+if (!COMMANDS[command]) {
+  console.error(`screenkit: unknown command "${command}"`)
   console.error(USAGE)
   process.exit(2)
 }
 
-const [command, ...args] = process.argv.slice(2)
-if (command === '--help' || command === '-h' || command === 'help') {
-  console.log(USAGE)
-  process.exit(0)
-}
-if (command !== 'bundle') usage(command ? `unknown command "${command}"` : undefined)
-
-let dist
-let out
-let spidermonkey = process.env.SCREENKIT_SPIDERMONKEY || ''
-for (let i = 0; i < args.length; i++) {
-  const arg = args[i]
-  if (arg === '--help' || arg === '-h') {
-    console.log(USAGE)
-    process.exit(0)
-  } else if (arg === '--out') {
-    out = args[++i]
-    if (!out) usage('--out needs a path')
-  } else if (arg.startsWith('--out=')) {
-    out = arg.slice('--out='.length)
-    if (!out) usage('--out needs a path')
-  } else if (arg === '--spidermonkey') {
-    spidermonkey = 'lazy'
-  } else if (arg.startsWith('--spidermonkey=')) {
-    spidermonkey = arg.slice('--spidermonkey='.length)
-    if (!SPIDERMONKEY_MODES.includes(spidermonkey)) usage(`--spidermonkey takes ${SPIDERMONKEY_MODES.join(', ')}`)
-  } else if (arg.startsWith('-')) {
-    usage(`unknown option "${arg}"`)
-  } else if (dist === undefined) {
-    dist = arg
-  } else {
-    usage(`unexpected argument "${arg}"`)
-  }
-}
-
 try {
-  bundle({ dist, out, spidermonkey, log: (line) => console.log(line) })
+  const { run } = await COMMANDS[command]()
+  process.exitCode = await run(args)
 } catch (err) {
-  if (!(err instanceof BundleError)) throw err
-  console.error(`screenkit bundle: ${err.message}`)
-  process.exit(1)
+  if (!isReported(err)) throw err
+  console.error(`screenkit ${command}: ${err.message}`)
+  if (err.exitCode === 2) console.error(`(screenkit ${command} --help for its options)`)
+  process.exitCode = err.exitCode ?? 1
 }

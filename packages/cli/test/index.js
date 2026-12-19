@@ -2,3 +2,4 @@
 // node loads as a module -- so this index is what it runs.
 import './bundle.test.js'
 import './polyfills.test.js'
+import './commands.test.js'
