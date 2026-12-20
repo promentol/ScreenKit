@@ -20,6 +20,11 @@ you're tired of every TV's browser being slower, older or different. ScreenKit r
 or Blits app as a native app with the same code. It ships to Apple TV, where there is no browser at
 all, and to Android TV and Fire TV without a WebView.
 
+> 🤝 **Free onboarding and support.** Do you have a Lightning app (Lightning 3, Blits, or Solid with
+> [`@lightningtv/solid`](https://github.com/lightning-tv/solid)) that you want to launch on Apple TV
+> and Android TV? We'll help you get it there for free, from the first build to the store release.
+> [Get in touch](https://github.com/promentol).
+
 - **UI:** [Lightning 3](https://lightningjs.io) and [Blits](https://lightningjs.io/blits), which are WebGL-native and focus-driven. The DOM shim is measured against their bundles.
 - **Video:** a real `<video>` element backed by AVPlayer, Media3 ExoPlayer or libvlc. It does direct play beneath the canvas, with HDR where the platform has it.
 - **DRM:** FairPlay on Apple; Widevine and ClearKey on Android. `@screenkit/shaka` mirrors Shaka Player's API, so existing Shaka code runs unmodified.
@@ -31,6 +36,10 @@ all, and to Android TV and Fire TV without a WebView.
 You make games with PixiJS, Phaser or another WebGL engine, and you want them on a TV, a console,
 a gaming handheld or the desktop as a real native app, not wrapped in Electron or a WebView.
 ScreenKit runs your game's build as it is, played with a gamepad, remote or keyboard.
+
+> 🤝 **Free onboarding and support.** Do you have a game built with PixiJS, Phaser, Construct or another
+> HTML5 engine that you want to launch on TVs, handhelds or the desktop? We'll help you port it and
+> ship it, for free. [Get in touch](https://github.com/promentol).
 
 | Engine | Status |
 |---|---|
