@@ -261,9 +261,14 @@ desktop host under **Desktop** below.
 > 🤝 **Free onboarding and support.** Bringing an HTML5 game to Steam Deck, ROG Ally, Claw, Legion Go
 > or SHIELD TV? We'll help you port it and ship it, for free. [Get in touch](https://github.com/promentol).
 
+> 🎮 **Already on Steam or itch.io? Bring it to PlayStation, Xbox and Nintendo Switch, for free.**
+> Do you have an HTML5 game already published on [Steam](https://store.steampowered.com) or
+> [itch.io](https://itch.io)? For a limited time, we'll port it to PlayStation, and to Xbox and
+> Nintendo Switch, free of charge. [Get in touch](https://github.com/promentol).
+
 🔒 PlayStation, Xbox and Nintendo ports depend on licensed platform SDKs that are under NDA, so they
-are not part of this public repository. If you are a licensed developer for one of these consoles,
-contact us privately.
+are not part of this public repository and are handled privately. If you are a licensed developer
+for one of these consoles, contact us privately.
 
 The handheld gaming PCs need no port of their own. They run the same desktop hosts as any PC: the
 Linux host (🚧) and the Windows host (🚧, under construction). Their status follows those hosts.
