@@ -30,9 +30,12 @@ if(NOT DEFINED SCREENKIT_TARGET)
       set(SCREENKIT_TARGET "android-arm64")
     elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "armeabi-v7a")
       set(SCREENKIT_TARGET "android-arm32")
+    elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64")
+      # Chromebooks, x86 Android TV boxes, and the x86_64 emulator image.
+      set(SCREENKIT_TARGET "android-x86_64")
     else()
       message(FATAL_ERROR
-        "no prebuilts target for Android ABI ${CMAKE_ANDROID_ARCH_ABI}: arm64-v8a and armeabi-v7a are the targets")
+        "no prebuilts target for Android ABI ${CMAKE_ANDROID_ARCH_ABI}: arm64-v8a, armeabi-v7a and x86_64 are the targets")
     endif()
   elseif(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
     # CMake expands CMAKE_OSX_SYSROOT to the full SDK path, so match case-

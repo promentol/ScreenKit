@@ -57,6 +57,24 @@ def screenkitAbis = providers.gradleProperty('screenkit.abis')
 
 def screenkitApp = providers.gradleProperty('screenkit.app')
     .getOrElse(screenkitGo ? 'apps/screenkit-go' : 'examples/pixi-hello')
+// The app's directory: absolute (an app outside this repository, as
+// `screenkit build android` passes it), or relative to the repository root.
+def screenkitAppDir = { String path -> new File(path).isAbsolute() ? new File(path) : new File(repoRoot, path) }
+
+// The app's identity, which `screenkit build android` sets from the app's
+// package.json; unset, the host's own. The id is what a store and the device
+// know the app by, and two apps with different ids install side by side.
+def screenkitAppId = providers.gradleProperty('screenkit.applicationId').getOrNull()
+def screenkitAppName = providers.gradleProperty('screenkit.appName').getOrNull()
+def screenkitVersionName = providers.gradleProperty('screenkit.versionName').getOrNull()
+def screenkitVersionCode = providers.gradleProperty('screenkit.versionCode').map { it.toInteger() }.getOrNull()
+
+// Release signing: -Pscreenkit.keystore=<path> -Pscreenkit.keyAlias=<alias>, with
+// the passwords from SCREENKIT_KEYSTORE_PASSWORD and SCREENKIT_KEY_PASSWORD so
+// they never sit on a command line. Without a keystore a release build is
+// unsigned, which a store's own signing (Play App Signing) can take.
+def screenkitKeystore = providers.gradleProperty('screenkit.keystore').getOrNull()
+def screenkitKeyAlias = providers.gradleProperty('screenkit.keyAlias').getOrNull()
 
 // -Pscreenkit.netTests: also build libscreenkit-net-tests.so, the runtime's
 // networking rows cross-compiled for the device (runtime/tests/CMakeLists.txt),
@@ -78,18 +96,19 @@ android {
     ndkVersion = '27.3.13750724'
 
     defaultConfig {
-        applicationId = screenkitGo ? 'dev.screenkit.go' : 'dev.screenkit.host'
-        manifestPlaceholders = [appLabel: screenkitGo ? 'ScreenKit Go' : 'ScreenKit']
+        applicationId = screenkitAppId ?: (screenkitGo ? 'dev.screenkit.go' : 'dev.screenkit.host')
+        manifestPlaceholders = [appLabel: screenkitAppName ?: (screenkitGo ? 'ScreenKit Go' : 'ScreenKit')]
         buildConfigField 'boolean', 'SCREENKIT_GO', screenkitGo ? 'true' : 'false'
         // hermes-android's floor.
         minSdk = 24
         targetSdk = 35
-        versionCode = 1
-        versionName = new File(repoRoot, 'runtime/VERSION').text.trim()
+        versionCode = screenkitVersionCode ?: 1
+        versionName = screenkitVersionName ?: new File(repoRoot, 'runtime/VERSION').text.trim()
 
         ndk {
             // arm64-v8a for Android TV, armeabi-v7a for Fire TV sticks, whose
-            // userland is 32-bit. x86_64 is left out (deferred-work.md).
+            // userland is 32-bit, x86_64 for Chromebooks, x86 boxes and the
+            // x86_64 emulator (-Pscreenkit.abis picks).
             abiFilters(*screenkitAbis)
         }
         externalNativeBuild {
@@ -127,6 +146,17 @@ android {
         targetCompatibility = JavaVersion.VERSION_11
     }
 
+    signingConfigs {
+        if (screenkitKeystore) {
+            release {
+                storeFile = file(screenkitKeystore)
+                storePassword = System.getenv('SCREENKIT_KEYSTORE_PASSWORD')
+                keyAlias = screenkitKeyAlias
+                keyPassword = System.getenv('SCREENKIT_KEY_PASSWORD') ?: System.getenv('SCREENKIT_KEYSTORE_PASSWORD')
+            }
+        }
+    }
+
     buildTypes {
         debug {
             // The runtime's own code optimised, as the other hosts ship it; the
@@ -145,6 +175,7 @@ android {
             // debug (screenkit.minify) before any release build exists.
             minifyEnabled = true
             proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (screenkitKeystore) signingConfig = signingConfigs.release
         }
     }
 
@@ -323,7 +354,7 @@ def screenkitAssets = tasks.register('screenkitAssets', ScreenkitAssets) {
         exclude '**/node_modules/**'
     })
     if (screenkitApp) {
-        def appDir = new File(repoRoot, screenkitApp)
+        def appDir = screenkitAppDir(screenkitApp)
         if (!new File(appDir, 'package.json').isFile()) {
             throw new GradleException("screenkit.app=${screenkitApp} is not a web project (no package.json in ${appDir})")
         }

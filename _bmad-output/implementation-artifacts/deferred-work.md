@@ -384,6 +384,7 @@
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-m10-android-host.md`
   summary: No x86_64 (or x86) Android build.
+  resolved: 2026-12-20 -- x86_64 is a target (manifest entries for hermes, sdl3 and sdl3_ttf, react-android's x86_64 libjsi.so pinned by sha256, the ABI mapped in runtime/CMakeLists.txt), and `screenkit build android --abi arm64-v8a,x86_64` builds it; the APK was checked to carry both. 32-bit x86 stays out. Not yet run on an x86_64 device or emulator (an arm64 Mac runs only arm64 images).
   evidence: runtime/android/app/build.gradle's abiFilters are arm64-v8a and armeabi-v7a, the ABIs TV devices ship, and runtime/CMakeLists.txt maps only those to prebuilt targets. All three AARs carry x86 and x86_64, and react-android's libjsi.so exists for them, so adding android-x86_64 is manifest entries (hermes.android.jsi.extract, targets) and an abiFilter -- wanted for x86_64 emulators on Intel hosts and ChromeOS, not for TVs.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-m10-android-host.md`

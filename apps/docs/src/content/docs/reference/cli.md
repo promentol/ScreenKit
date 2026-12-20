@@ -80,6 +80,43 @@ screenkit build [--root <dir>] [--bundler <name>] [--mode <mode>] [--out <packag
 Runs the app's bundler with its ScreenKit config (`vite build`, output in `dist-screenkit/`), then
 [`bundle`](#screenkit-bundle). `--mode` defaults to `production`.
 
+### screenkit build android
+
+```sh
+screenkit build android [--abi arm64-v8a,x86_64] [--release] [--aab] [--app-id <id>] [--name <label>]
+                        [--version-name <v>] [--version-code <n>] [--keystore <path> --key-alias <alias>]
+                        [--android-out <dir>]
+```
+
+The same build, then the package inside the Android host, as an APK or (`--aab`) an App Bundle for
+Google Play: what `npx cap build android` is to Capacitor. The app is never compiled into the host;
+it rides along as `assets/screenkit/app.skpkg`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--abi` | `arm64-v8a,x86_64` | the CPU types to build: `arm64-v8a` (Android TV, Google TV, phones), `armeabi-v7a` (Fire TV and 32-bit sticks), `x86_64` (Chromebooks, x86 boxes, the x86_64 emulator) |
+| `--release` | debug | minified with R8; signed with `--keystore`, otherwise unsigned (for Play App Signing) |
+| `--aab` | APK | an App Bundle (`.aab`) |
+| `--app-id` | `screenkit.android.appId` | the application id, such as `com.example.sudoku`; two ids install side by side |
+| `--name` | `screenkit.android.name` | the name under the app's icon |
+| `--version-name` / `--version-code` | `version`; `1.2.3` → `10203` | what the store and the device show and compare |
+| `--keystore`, `--key-alias` | none | release signing; the passwords come from `SCREENKIT_KEYSTORE_PASSWORD` (and `SCREENKIT_KEY_PASSWORD`), never the command line |
+| `--android-out` | `dist-android` | where the file goes: `<app-id>-<version>-<debug\|release>.apk` |
+
+The identity can live in `package.json` instead of on the command line:
+
+```json
+{
+  "version": "1.0.0",
+  "screenkit": { "android": { "appId": "com.example.sudoku", "name": "Sudoku" } }
+}
+```
+
+It builds the runtime's own Gradle project (`runtime/android`) against the pinned Hermes and SDL
+AARs. It needs an Android SDK (`ANDROID_HOME`, or Android Studio's default location), CMake 3.24+
+and Ninja on `PATH`, and this repository's `runtime/`. After building, it checks that every ABI asked
+for is really in the output.
+
 ## screenkit run
 
 ```sh

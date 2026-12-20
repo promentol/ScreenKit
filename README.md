@@ -102,7 +102,17 @@ npx screenkit dev
 npx screenkit build        # → app.skpkg
 ```
 
-**4. Run it as a native app.**
+**4. Build for Android TV, Google TV, Fire TV and Chromebooks**, like `npx cap build android`:
+
+```sh
+npx screenkit build android                          # debug APK: arm64-v8a + x86_64
+npx screenkit build android --abi armeabi-v7a        # 32-bit sticks (Fire TV, Chromecast HD)
+npx screenkit build android --release --aab          # an App Bundle for Google Play
+```
+
+The app's id and name come from `package.json` (`"screenkit": { "android": { "appId": ... } }`).
+
+**5. Run it as a native app.**
 
 ```sh
 npx screenkit run macos        # a native macOS window
