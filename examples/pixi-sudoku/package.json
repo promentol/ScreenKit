@@ -13,7 +13,8 @@
     "screenkit:dev": "screenkit dev",
     "screenkit:build": "screenkit build",
     "screenkit:run": "screenkit run macos",
-    "build:android": "screenkit build android"
+    "build:android": "screenkit build android",
+    "resources": "node scripts/make-resources.mjs"
   },
   "dependencies": {
     "@pixi/sound": "^6.2.0",
@@ -27,9 +28,11 @@
     "vite": "^8.2.2"
   },
   "screenkit": {
-    "android": {
-      "appId": "dev.screenkit.sudoku",
-      "name": "Sudoku"
-    }
+    "appId": "dev.screenkit.sudoku",
+    "name": "Sudoku",
+    "icon": "resources/icon.png",
+    "iconForeground": "resources/icon-foreground.png",
+    "splash": "resources/splash.png",
+    "backgroundColor": "#0f1420"
   }
 }

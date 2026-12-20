@@ -16,8 +16,8 @@ function app(pkg) {
 }
 
 test('the default ABIs are arm64-v8a and x86_64', () => {
-  assert.deepEqual(parseAbis(), ['arm64-v8a', 'x86_64'])
-  assert.deepEqual(DEFAULT_ABIS, ['arm64-v8a', 'x86_64'])
+  assert.deepEqual(parseAbis(), ['arm64-v8a', 'armeabi-v7a', 'x86_64'])
+  assert.deepEqual(DEFAULT_ABIS, ['arm64-v8a', 'armeabi-v7a', 'x86_64'])
 })
 
 test('--abi takes a list, drops duplicates, and refuses an ABI with no prebuilts', () => {

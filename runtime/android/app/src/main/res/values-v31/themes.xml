@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 12+: the system splash, the app's icon on its colour, then the window background. -->
+<resources>
+    <style name="ScreenKit.Theme" parent="@android:style/Theme.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/screenkit_splash</item>
+        <item name="android:windowSplashScreenBackground">@color/screenkit_background</item>
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/screenkit_splash_icon</item>
+    </style>
+</resources>

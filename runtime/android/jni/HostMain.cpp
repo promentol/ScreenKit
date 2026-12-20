@@ -237,6 +237,9 @@ struct Session {
   // Set on the JS thread by window.close() (runtime/js/dom-shim.js,
   // __screenkitClose); read by SDL_AppIterate.
   std::shared_ptr<std::atomic<bool>> closeRequested = std::make_shared<std::atomic<bool>>(false);
+  // Whether the last frame swapped (startGraphics): the first that does is the
+  // app's first picture, and the splash comes down for it (dismissSplash).
+  std::shared_ptr<std::atomic<bool>> painted = std::make_shared<std::atomic<bool>>(false);
   // The app bundle evaluates on this thread, not on SDL's, as on tvOS:
   // evaluation blocks its caller until the JS thread answers, and SDL's main
   // thread has to keep serving the activity meanwhile.
@@ -270,6 +273,9 @@ struct HostState {
   // what runs now: Home is the bundled package, Open a target in its place.
   std::shared_ptr<screenkit::LaunchController> launch = std::make_shared<screenkit::LaunchController>();
   screenkit::LaunchRequest current{screenkit::LaunchRequest::Kind::Home, {}};
+  // The splash (ScreenKitActivity.showSplash) is down: once, for the first
+  // session's first painted frame.
+  bool splashDismissed = false;
 #if SCREENKIT_DEV_CLIENT
   // ScreenKit Go: the development session every runtime shares.
   std::shared_ptr<screenkit::DevSession> dev;
@@ -322,7 +328,7 @@ bool attachGraphics(HostState& state, Session& session, std::string& error) {
   const int fixedWidth = state.options.width > 0 ? state.options.width : pixelWidth;
   const int fixedHeight = state.options.height > 0 ? state.options.height : pixelHeight;
   if (!startGraphics(session.runtime, state.window, pixelWidth, pixelHeight, fixedWidth, fixedHeight, error,
-                     &session.surface)) {
+                     &session.surface, session.painted)) {
     return false;
   }
   screenkit::media::VideoHost host;
@@ -349,7 +355,7 @@ bool openWindowAndGraphics(HostState& state, Session& session, std::string& erro
       const int fixedWidth = options.width > 0 ? options.width : pixelWidth;
       const int fixedHeight = options.height > 0 ? options.height : pixelHeight;
       if (startGraphics(session.runtime, state.window, pixelWidth, pixelHeight, fixedWidth, fixedHeight, error,
-                        &session.surface)) {
+                        &session.surface, session.painted)) {
         // Where a <video>'s plane goes: beneath SDL's surface, measured in the
         // fixed-size drawable the frame is drawn at (media/MediaPlayer.h). The
         // Java player scales it into the window as the present does.
@@ -367,6 +373,23 @@ bool openWindowAndGraphics(HostState& state, Session& session, std::string& erro
     if (major == 3) screenkit::log(screenkit::LogLevel::Warn, kTag, error + " -- trying GLES 2");
   }
   return false;
+}
+
+/// The app has presented its first frame: take the activity's splash down. On
+/// SDL's thread, which is a Java thread, and through the activity object, so
+/// neither attaching the JS thread nor FindClass's class-loader trap arises.
+void dismissSplash() {
+  auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+  auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+  if (env == nullptr || activity == nullptr) return;
+  jclass type = env->GetObjectClass(activity);
+  jmethodID method = env->GetMethodID(type, "dismissSplash", "()V");
+  if (method != nullptr) {
+    env->CallVoidMethod(activity, method);
+  }
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  env->DeleteLocalRef(type);
+  env->DeleteLocalRef(activity);
 }
 
 /// `window.close()` ends the app: the activity finishes, as a TV app leaving to
@@ -673,6 +696,10 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
     }
   }
   session.runtime->tickFrame(tickMs);
+  if (!state->splashDismissed && session.painted->load(std::memory_order_relaxed)) {
+    state->splashDismissed = true;
+    dismissSplash();
+  }
   return SDL_APP_CONTINUE;
 }
 

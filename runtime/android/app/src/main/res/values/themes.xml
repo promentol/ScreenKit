@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  Fullscreen, no title, and the splash as the window's background: what shows
+  from the tap until the app draws its first frame. Android 12 and later show
+  their own splash before it (values-v31).
+-->
+<resources>
+    <style name="ScreenKit.Theme" parent="@android:style/Theme.NoTitleBar.Fullscreen">
+        <item name="android:windowBackground">@drawable/screenkit_splash</item>
+    </style>
+</resources>

@@ -38,7 +38,7 @@
         android:icon="@drawable/icon"
         android:label="${appLabel}"
         android:usesCleartextTraffic="true"
-        android:theme="@android:style/Theme.NoTitleBar.Fullscreen">
+        android:theme="@style/ScreenKit.Theme">
 
         <!--
           The attributes SDL's own template uses for SDLActivity: one instance,

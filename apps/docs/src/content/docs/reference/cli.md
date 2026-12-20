@@ -80,10 +80,53 @@ screenkit build [--root <dir>] [--bundler <name>] [--mode <mode>] [--out <packag
 Runs the app's bundler with its ScreenKit config (`vite build`, output in `dist-screenkit/`), then
 [`bundle`](#screenkit-bundle). `--mode` defaults to `production`.
 
+### The app's identity, icons, splash and engine
+
+Every `screenkit build <platform>` reads the `screenkit` block of the app's `package.json`. A
+platform's own block (`screenkit.android`, `screenkit.linux`, ...) overrides the shared fields for
+that platform, and the command line overrides both.
+
+```json
+{
+  "version": "1.0.0",
+  "screenkit": {
+    "appId": "com.example.sudoku",
+    "name": "Sudoku",
+    "icon": "resources/icon.png",
+    "iconForeground": "resources/icon-foreground.png",
+    "splash": "resources/splash.png",
+    "backgroundColor": "#0f1420",
+    "engine": { "linux": "spidermonkey", "android": "hermes" },
+    "android": { "abis": ["arm64-v8a", "armeabi-v7a"] }
+  }
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `appId` | derived from `name` | what stores and devices know the app by: dotted segments, such as `com.example.sudoku` |
+| `name` | `productName`, then `name` | the name under the icon |
+| `icon` | the app's initial on `backgroundColor` | a square PNG, 1024x1024; every platform's sizes are made from it |
+| `iconForeground` | `icon`, shrunk into the safe zone | the mark alone on transparency, for icons the system shapes (Android's adaptive icons) |
+| `splash` | `icon`, centred on `backgroundColor` | a 2732x2732 PNG, centre-cropped to each screen; keep what matters in the middle |
+| `tvBanner` | `icon` on `backgroundColor` | the 16:9 Android TV banner |
+| `backgroundColor` | `#0b1020` | behind the icon and the splash |
+| `engine` | `spidermonkey` | `spidermonkey` (bytecode ahead of time, then JIT on the device) or `hermes` (bytecode ahead of time, no JIT); one value for every platform, or one per platform |
+
+Like `@capacitor/assets`, the build generates each platform's icons, banner and splash screen from
+these few images (`packages/cli/src/assets`, plain JavaScript, nothing native to install). The
+splash stays up from the tap until the app has drawn its first frame.
+
+**Engines.** tvOS and iOS allow no JIT, so they always run Hermes, and asking for SpiderMonkey there
+is an error. Everywhere else SpiderMonkey is the default. Where it is not built yet (today it is
+built for Linux arm64 only), a build that merely defaulted to it uses Hermes and says so; a build
+that asked for it by name stops. `--engine` overrides the app's setting.
+
 ### screenkit build android
 
 ```sh
-screenkit build android [--abi arm64-v8a,x86_64] [--release] [--aab] [--app-id <id>] [--name <label>]
+screenkit build android [--abi arm64-v8a,armeabi-v7a,x86_64] [--release] [--aab] [--engine <name>]
+                        [--app-id <id>] [--name <label>] [--icon <png>] [--splash <png>]
                         [--version-name <v>] [--version-code <n>] [--keystore <path> --key-alias <alias>]
                         [--android-out <dir>]
 ```
@@ -94,23 +137,18 @@ it rides along as `assets/screenkit/app.skpkg`.
 
 | Option | Default | Meaning |
 |---|---|---|
-| `--abi` | `arm64-v8a,x86_64` | the CPU types to build: `arm64-v8a` (Android TV, Google TV, phones), `armeabi-v7a` (Fire TV and 32-bit sticks), `x86_64` (Chromebooks, x86 boxes, the x86_64 emulator) |
+| `--abi` | `screenkit.android.abis`, else all three | the CPU types to build: `arm64-v8a` (Android TV, Google TV, phones), `armeabi-v7a` (Fire TV and 32-bit sticks such as the Chromecast with Google TV HD), `x86_64` (Chromebooks, x86 boxes, the x86_64 emulator) |
 | `--release` | debug | minified with R8; signed with `--keystore`, otherwise unsigned (for Play App Signing) |
 | `--aab` | APK | an App Bundle (`.aab`) |
-| `--app-id` | `screenkit.android.appId` | the application id, such as `com.example.sudoku`; two ids install side by side |
-| `--name` | `screenkit.android.name` | the name under the app's icon |
+| `--app-id`, `--name` | `screenkit.android`, then `screenkit` | the application id and the launcher name; two ids install side by side |
+| `--icon`, `--splash` | `screenkit.icon`, `screenkit.splash` | the source images |
 | `--version-name` / `--version-code` | `version`; `1.2.3` → `10203` | what the store and the device show and compare |
 | `--keystore`, `--key-alias` | none | release signing; the passwords come from `SCREENKIT_KEYSTORE_PASSWORD` (and `SCREENKIT_KEY_PASSWORD`), never the command line |
 | `--android-out` | `dist-android` | where the file goes: `<app-id>-<version>-<debug\|release>.apk` |
 
-The identity can live in `package.json` instead of on the command line:
-
-```json
-{
-  "version": "1.0.0",
-  "screenkit": { "android": { "appId": "com.example.sudoku", "name": "Sudoku" } }
-}
-```
+The generated resources (launcher icons at every density, the adaptive icon, the TV banner, the
+splash) go to `node_modules/.cache/screenkit/android-res` and are laid over the host's own, which
+carry the same names. On Android 12 and later the system shows the app's icon on its colour first.
 
 It builds the runtime's own Gradle project (`runtime/android`) against the pinned Hermes and SDL
 AARs. It needs an Android SDK (`ANDROID_HOME`, or Android Studio's default location), CMake 3.24+
