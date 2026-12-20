@@ -1,6 +1,6 @@
 ---
 title: Examples
-description: Nine real apps in examples/ — what each one proves about the runtime, and what it looked like when it ran.
+description: The real apps in examples/ — what each one proves about the runtime, and what it looked like when it ran.
 sidebar:
   order: 0
 ---
@@ -32,6 +32,11 @@ what the screen is about to show. No screen recording, no simulator, no window m
 | [Pixi stress](/examples/pixi-stress/) | how much can it draw before the frame rate drops? |
 | [Phaser stress](/examples/phaser-stress/) | the same measurement, same harness, other engine |
 | [System info](/examples/system-info/) | what is this device, according to the runtime? |
+| [Sudoku](/examples/pixi-sudoku/) | a complete TV game: menus, sound, saves, any screen shape, native builds |
+| [three.js stress](/examples/threejs-stress/) | how much 3D does a TV stick hold, and what does the JavaScript cost? |
+| [KAPLAY hello world](/examples/kaplay-hello/) | does KAPLAY run, with its sound and music? |
+| [Howler.js hello world](/examples/howler-hello/) | do both of Howler's audio paths play? |
+| [Solid TV hello world](/examples/solidtv-hello/) | does a Solid TV app run, focus and all? |
 
 ## Running one
 
@@ -48,7 +53,7 @@ sh tools/batocera/pi.sh run lightning3-blits
 ```
 
 :::note[What these screenshots are not]
-All nine were captured on macOS, where GL is ANGLE over Metal. They show that the app runs and what
+The screenshots were captured on macOS, where GL is ANGLE over Metal. They show that the app runs and what
 it draws — they are not evidence about tvOS, Android or the Pi. What has and has not run on each
 target is in [Targets](/reference/targets/).
 :::

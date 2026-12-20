@@ -30,7 +30,7 @@ export default defineConfig({
     starlight({
       title: 'ScreenKit',
       description:
-        'Run an ordinary web build on TV hardware: Hermes, WebGL and a DOM shim over SDL3, on tvOS, Android TV, Fire TV and embedded Linux.',
+        'Ship your web app or HTML5 game to TVs, game consoles, gaming handhelds and the desktop as a native app: WebGL and a JavaScript engine over SDL3, with no browser and no WebView.',
       tableOfContents: { minHeadingLevel: 2, maxHeadingLevel: 3 },
       sidebar: [
         {
@@ -38,13 +38,18 @@ export default defineConfig({
           items: [
             { label: 'What ScreenKit is', slug: 'start/what-screenkit-is' },
             { label: 'Quickstart', slug: 'start/quickstart' },
+            { label: 'How it compares', slug: 'start/how-it-compares' },
             { label: 'How a build becomes a package', slug: 'start/build-pipeline' },
           ],
         },
         {
           label: 'Guides',
           items: [
+            { label: 'Native builds, icons and splash screens', slug: 'guides/native-builds' },
+            { label: 'Engines: Hermes and SpiderMonkey', slug: 'guides/engines' },
             { label: 'Canvases and WebGL', slug: 'guides/canvases' },
+            { label: 'Audio', slug: 'guides/audio' },
+            { label: 'Saving data: localStorage', slug: 'guides/storage' },
             { label: 'Video', slug: 'guides/video' },
             { label: 'Embedding apps with <iframe>', slug: 'guides/iframes' },
             { label: 'The CSS subset', slug: 'guides/css' },

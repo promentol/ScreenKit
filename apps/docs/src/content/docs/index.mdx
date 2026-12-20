@@ -1,9 +1,9 @@
 ---
 title: ScreenKit
-description: Run an ordinary web build on TV hardware — Hermes, WebGL and a DOM shim over SDL3, on tvOS, Android TV, Fire TV and embedded Linux.
+description: Ship your web app or HTML5 game to TVs, game consoles, gaming handhelds and the desktop as a native app -- WebGL and a JavaScript engine over SDL3, with no browser and no WebView.
 template: splash
 hero:
-  tagline: Take whatever <code>vite build</code> emits and run it on a television. No browser, no WebView, no native compile per app.
+  tagline: Take whatever <code>vite build</code> emits and ship it to Apple TV, Android TV, game consoles, gaming handhelds and the desktop. No browser, no WebView, no native compile per app.
   actions:
     - text: What ScreenKit is
       link: /start/what-screenkit-is/
@@ -12,6 +12,9 @@ hero:
     - text: Quickstart
       link: /start/quickstart/
       icon: rocket
+    - text: How it compares
+      link: /start/how-it-compares/
+      icon: list-format
     - text: See it running
       link: /examples/
       icon: laptop
@@ -39,9 +42,23 @@ rebuilding every app. The model is Capacitor's, not Expo's.
     SDL3, Hermes, GL contexts, the compositor and the platform media players are C++. The browser
     — the DOM, the WebGL object model, the CSS subset — is JavaScript.
   </Card>
-  <Card title="Four targets, one package" icon="puzzle">
-    tvOS, Android TV, Fire TV and embedded Linux run the same `.skpkg`. Where the platforms
-    genuinely differ, the difference is written down rather than papered over.
+  <Card title="One package, every screen" icon="puzzle">
+    Apple TV, Android TV, Fire TV, Linux gaming handhelds and the desktop run the same `.skpkg`;
+    PlayStation, Xbox and Nintendo Switch ports are private. Where the platforms genuinely
+    differ, the difference is written down rather than papered over.
+  </Card>
+  <Card title="Native builds, like Capacitor" icon="rocket">
+    `screenkit build android|macos|tvos|ios|linux|windows` puts your package in the platform's
+    host, with icons and splash screens generated from one image.
+    [Native builds](/guides/native-builds/).
+  </Card>
+  <Card title="Hermes or SpiderMonkey" icon="seti:javascript">
+    Bytecode compiled before it ships. Hermes interprets it where JIT is forbidden (Apple TV,
+    consoles); SpiderMonkey adds a JIT for games where it is allowed. [Engines](/guides/engines/).
+  </Card>
+  <Card title="Games: sound, gamepads, saves" icon="star">
+    Web Audio over a native graph, `<audio>`, the Gamepad API with rumble, and a `localStorage`
+    that persists on the device. Phaser, PixiJS, KAPLAY, Howler.js and three.js run unmodified.
   </Card>
   <Card title="Your Shaka code, unmodified" icon="seti:video">
     `shaka-player` resolves to a player that [mirrors Shaka Player 5](/reference/shaka/) over
@@ -58,6 +75,6 @@ never as markup. That is the trade that makes a 60 fps UI on a $30 box possible,
 
 ## What actually runs
 
-Nine apps in `examples/` — Pixi, Phaser, three.js, Lightning 3, and a whole upstream Blits app with
-its `src/` untouched. [Every one has a screenshot](/examples/) captured by the runtime itself, and a
-page saying what it proves and where it stops.
+Fourteen apps in `examples/`: Pixi, Phaser, three.js, KAPLAY, Howler.js, Lightning 3, Solid TV, a
+whole upstream Blits app with its `src/` untouched, and Sudoku, a complete TV game shipped as an
+APK and a Mac app. [Every one has a page](/examples/) saying what it proves and where it stops.
