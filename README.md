@@ -9,6 +9,42 @@ browser inside: just your code, running on the GPU.
 If you know **Apache Cordova**, **Capacitor** or **Expo**, you already know the idea. ScreenKit
 brings it to screens those tools don't reach.
 
+## 👥 Who it's for
+
+ScreenKit is built for two kinds of developers.
+
+### 📺 Lightning.js developers: TV apps
+
+You build streaming apps, launchers and 10-foot UIs with [Lightning](https://lightningjs.io), and
+you're tired of every TV's browser being slower, older or different. ScreenKit runs your Lightning
+or Blits app as a native app with the same code. It ships to Apple TV, where there is no browser at
+all, and to Android TV and Fire TV without a WebView.
+
+- **UI:** [Lightning 3](https://lightningjs.io) and [Blits](https://lightningjs.io/blits), which are WebGL-native and focus-driven. The DOM shim is measured against their bundles.
+- **Video:** a real `<video>` element backed by AVPlayer, Media3 ExoPlayer or libvlc. It does direct play beneath the canvas, with HDR where the platform has it.
+- **DRM:** FairPlay on Apple; Widevine and ClearKey on Android. `@screenkit/shaka` mirrors Shaka Player's API, so existing Shaka code runs unmodified.
+- **Platform networking:** `fetch`, XHR, WebSocket and EventSource run on NSURLSession or OkHttp, with HTTP/2 and the system trust store.
+- **Multiple apps:** `<iframe>` hosts another package in its own runtime, so a launcher can embed apps and games.
+
+### 🎮 HTML5 game developers: games
+
+You make games with PixiJS, Phaser or another WebGL engine, and you want them on a TV, a console,
+a gaming handheld or the desktop as a real native app, not wrapped in Electron or a WebView.
+ScreenKit runs your game's build as it is, played with a gamepad, remote or keyboard.
+
+| Engine | Status |
+|---|---|
+| [PixiJS](https://pixijs.com) | ✅ runs (`examples/pixi-hello`) |
+| [Phaser](https://phaser.io) | ✅ runs (WebGL renderer; the 2D canvas covers what Phaser probes at import) |
+| [Construct 3](https://www.construct.net) (HTML5 export) | 📋 planned |
+| Any WebGL / WebGL2 engine | should work if it fits the [environment contract](runtime/js/README.md) |
+
+Games get WebGL and WebGL2, a software Canvas2D subset for text and sprites, the Gamepad API,
+and `localStorage` for saves. Audio is in the works. The same package that runs on a TV also runs as a desktop game on
+macOS today, with Linux and Windows under construction (see below).
+
+---
+
 ## ✨ Features
 
 - 🎯 **No HTML, no CSS. Just WebGL and the web APIs.** Your app draws to a `<canvas>`, and there is no layout engine or stylesheet to fight. In exchange you get every pixel of the GPU and a start-up measured in seconds, not a browser boot:
@@ -74,35 +110,6 @@ Something not working? `npx screenkit doctor` checks your app, its bundler and t
 | Targets | phones | phones, and TVs through react-native-tvos | **TVs, consoles, handhelds, desktop** |
 | Per-app native build | yes | yes (prebuild / EAS Build) | **no, a prebuilt runtime** |
 | Dev app on the device | no | Expo Go | **ScreenKit Go** |
-
----
-
-## Two things to build
-
-### 📺 TV apps
-
-Streaming apps, launchers and 10-foot UIs, driven by the remote.
-
-- **UI:** [Lightning 3](https://lightningjs.io) and [Blits](https://lightningjs.io/blits), which are WebGL-native and focus-driven. The DOM shim is measured against their bundles.
-- **Video:** a real `<video>` element backed by AVPlayer, Media3 ExoPlayer or libvlc. It does direct play beneath the canvas, with HDR where the platform has it.
-- **DRM:** FairPlay on Apple; Widevine and ClearKey on Android. `@screenkit/shaka` mirrors Shaka Player's API, so existing Shaka code runs unmodified.
-- **Platform networking:** `fetch`, XHR, WebSocket and EventSource run on NSURLSession or OkHttp, with HTTP/2 and the system trust store.
-- **Multiple apps:** `<iframe>` hosts another package in its own runtime, so a launcher can embed apps and games.
-
-### 🎮 Games
-
-HTML5 games on the big screen and on the desktop, played with a gamepad, remote or keyboard.
-
-| Engine | Status |
-|---|---|
-| [PixiJS](https://pixijs.com) | ✅ runs (`examples/pixi-hello`) |
-| [Phaser](https://phaser.io) | ✅ runs (WebGL renderer; the 2D canvas covers what Phaser probes at import) |
-| [Construct 3](https://www.construct.net) (HTML5 export) | 🧪 planned |
-| Any WebGL / WebGL2 engine | should work if it fits the [environment contract](runtime/js/README.md) |
-
-Games get WebGL and WebGL2, a software Canvas2D subset for text and sprites, SDL3 input and audio,
-and `localStorage` for saves. The same package that runs on a TV also runs as a desktop game on
-macOS today, with Linux and Windows under construction (see below).
 
 ---
 
