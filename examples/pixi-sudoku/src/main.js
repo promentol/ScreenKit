@@ -1,15 +1,22 @@
-// Sudoku for the TV, in PixiJS. Everything is driven by the remote: arrows to
-// move, OK (Enter) to choose, Back to go back. A keyboard's digits and a
-// gamepad work too (a pad's d-pad and A button arrive as arrows and Enter).
+// Sudoku for the TV and handhelds, in PixiJS. Driven by a remote or a pad:
+// arrows (d-pad) to move, OK (Enter / A) to choose, Back (Escape / B) to go
+// back. A keyboard's digits work too.
 //
-// Screens: the menu (Play, Levels, Quit), the level list, the board with its
-// number picker and side buttons, a pause menu, and the level-complete screen.
-// Progress -- which levels are solved, best times -- is kept in localStorage.
+// Screens: the menu (Continue, Play, Levels, Sound, Music, Quit), the level
+// list, the board with its number picker and side buttons, a pause menu and the
+// level-complete screen. Progress, the game in progress and the settings are
+// kept in localStorage, which ScreenKit persists on the device.
+//
+// The layout follows the screen's shape rather than letterboxing one design:
+//   wide     16:9 and 16:10 TVs, Steam Deck   board left, panel right
+//   narrow   4:3 and 5:4 handhelds            the same, the panel narrower
+//   compact  square handhelds (720x720)       board on top, panel below
+// Everything is laid out in design units 1080 high, `W` wide by the screen's
+// aspect, then scaled to the screen.
 import { Application, Assets, BitmapText, Container, Graphics } from 'pixi.js'
 import { sound } from '@pixi/sound'
 import LEVELS from './levels.json'
 
-const W = 1920
 const H = 1080
 const FONT = 'Lato-Black'
 const C = {
@@ -18,13 +25,11 @@ const C = {
   focus: 0xffc94d, same: 0x2b3a5c, peer: 0x1d2840, good: 0x45d483, locked: 0x4a5368,
 }
 
-// ---- progress ----------------------------------------------------------------
+// ---- storage -----------------------------------------------------------------
 
-// Kept in localStorage, which ScreenKit persists on the device (NSUserDefaults
-// on Apple TV, the app's private files on Android TV): what is solved, the best
-// times, and the game in progress, so Continue picks up after a restart.
 const STORE = 'screenkit-sudoku-progress'
 const GAME = 'screenkit-sudoku-game'
+const SETTINGS = 'screenkit-sudoku-settings'
 function read(key, fallback) {
   try {
     return JSON.parse(localStorage.getItem(key)) || fallback
@@ -42,11 +47,25 @@ function write(key, value) {
 }
 const progress = read(STORE, { solved: {}, best: {} })
 const saveProgress = () => write(STORE, progress)
+const settings = Object.assign({ sound: true, music: true }, read(SETTINGS, {}))
+const saveSettings = () => write(SETTINGS, settings)
 // {level, cells, elapsed, mistakes} of an unfinished game, or null.
 const savedGame = () => read(GAME, null)
 const unlocked = (n) => n === 1 || !!progress.solved[n - 1] || !!progress.solved[n]
 const nextUnplayed = () => (LEVELS.find((l) => !progress.solved[l.level]) || LEVELS[LEVELS.length - 1]).level
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
+
+// ---- sound -------------------------------------------------------------------
+
+const EFFECTS = ['click', 'chime', 'place', 'erase', 'error', 'hint', 'unit', 'back', 'win']
+function play(name) {
+  if (settings.sound && sound.exists(name)) sound.play(name, { volume: name === 'click' ? 0.6 : 1 })
+}
+function music(on) {
+  if (!sound.exists('calm')) return
+  if (on && !sound.find('calm').isPlaying) sound.play('calm', { loop: true, volume: 0.35 })
+  if (!on) sound.stop('calm')
+}
 
 // ---- drawing helpers -----------------------------------------------------------
 
@@ -66,22 +85,23 @@ function button(label, w, h, size = 44) {
   const t = text(label, size)
   t.position.set(w / 2, h / 2)
   c.addChild(box, t)
-  c.setFocus = (focused, disabled = false) => {
+  c.setFocus = (focused) => {
     box.clear()
-      .roundRect(0, 0, w, h, 18)
+      .roundRect(0, 0, w, h, Math.min(18, h / 4))
       .fill(focused ? C.panelHi : C.panel)
       .stroke({ width: focused ? 6 : 2, color: focused ? C.focus : C.line })
-    t.tint = disabled ? C.locked : focused ? C.focus : C.text
+    t.tint = focused ? C.focus : C.text
   }
   c.setLabel = (value) => { t.text = value }
   c.setFocus(false)
   return c
 }
 
-// ---- sound -------------------------------------------------------------------
+// ---- layout ------------------------------------------------------------------
 
-function play(name) {
-  if (sound.exists(name)) sound.play(name)
+function layoutFor(width, height) {
+  const W = Math.round(Math.max(1080, Math.min(1920, (H * width) / height)))
+  return { W, mode: W >= 1600 ? 'wide' : W >= 1300 ? 'narrow' : 'compact' }
 }
 
 // ---- the app ----------------------------------------------------------------
@@ -93,20 +113,26 @@ function play(name) {
   // Textures decode on the main thread: ScreenKit has no Workers.
   Assets.setPreferences({ preferWorkers: false })
   await Assets.load(['/assets/lato-black-msdf.xml'])
-  for (const name of ['click', 'chime', 'error', 'win']) {
-    sound.add(name, { url: `/assets/${name}.wav`, preload: true })
-  }
+  for (const name of EFFECTS) sound.add(name, { url: `/assets/${name}.wav`, preload: true })
+  sound.add('calm', { url: '/assets/calm.wav', preload: true, loaded: () => music(settings.music) })
 
-  // Laid out on a 1920x1080 design, scaled to the screen and centred.
+  let L = layoutFor(app.screen.width, app.screen.height)
   const root = new Container()
   app.stage.addChild(root)
   function fit() {
-    const scale = Math.min(app.screen.width / W, app.screen.height / H)
+    const scale = Math.min(app.screen.width / L.W, app.screen.height / H)
     root.scale.set(scale)
-    root.position.set((app.screen.width - W * scale) / 2, (app.screen.height - H * scale) / 2)
+    root.position.set((app.screen.width - L.W * scale) / 2, (app.screen.height - H * scale) / 2)
   }
   fit()
-  app.renderer.on('resize', fit)
+  app.renderer.on('resize', () => {
+    const next = layoutFor(app.screen.width, app.screen.height)
+    const changed = next.W !== L.W
+    L = next
+    fit()
+    // A different shape lays the screen out again, keeping its state.
+    if (changed && screen && screen.rebuild) show(screen.rebuild())
+  })
 
   let screen = null
   function show(next) {
@@ -118,7 +144,7 @@ function play(name) {
     root.addChild(screen.view)
   }
 
-  // Remote keys, one router: the current screen decides what each one does.
+  // Remote and pad keys, one router: the current screen decides what each does.
   const BACK = new Set(['Escape', 'Backspace', 'GoBack', 'BrowserBack'])
   window.addEventListener('keydown', (e) => {
     if (!screen) return
@@ -132,9 +158,12 @@ function play(name) {
   // ---- a vertical list of buttons (menu, pause, complete) ----
 
   function buttonList(parent, labels, y, onChoose, options = {}) {
+    const w = Math.min(options.width || 560, L.W - 120)
+    const h = options.height || 110
+    const gap = options.gap || 30
     const buttons = labels.map((label, i) => {
-      const b = button(label, options.width || 560, 110)
-      b.position.set(W / 2 - (options.width || 560) / 2, y + i * 140)
+      const b = button(label, w, h, options.size || 44)
+      b.position.set(L.W / 2 - w / 2, y + i * (h + gap))
       parent.addChild(b)
       return b
     })
@@ -142,6 +171,7 @@ function play(name) {
     const refresh = () => buttons.forEach((b, i) => b.setFocus(i === focus))
     refresh()
     return {
+      buttons,
       key(key) {
         if (key === 'ArrowUp' || key === 'ArrowDown') {
           focus = (focus + (key === 'ArrowUp' ? -1 : 1) + buttons.length) % buttons.length
@@ -150,7 +180,7 @@ function play(name) {
           return true
         }
         if (key === 'Enter') {
-          onChoose(focus)
+          onChoose(focus, buttons[focus])
           return true
         }
         return false
@@ -162,28 +192,49 @@ function play(name) {
 
   function menuScreen() {
     const view = new Container()
-    const title = text('SUDOKU', 160, C.focus)
-    title.position.set(W / 2, 220)
-    const sub = text('for the big screen', 44, C.dim)
-    sub.position.set(W / 2, 330)
+    const title = text('SUDOKU', 150, C.focus)
+    title.position.set(L.W / 2, 150)
+    const sub = text('for the big screen', 42, C.dim)
+    sub.position.set(L.W / 2, 245)
     view.addChild(title, sub)
     const solved = Object.keys(progress.solved).length
-    const status = text(`${solved} of ${LEVELS.length} levels solved`, 36, C.dim)
-    status.position.set(W / 2, 1030)
+    const status = text(`${solved} of ${LEVELS.length} levels solved`, 34, C.dim)
+    status.position.set(L.W / 2, 1045)
     view.addChild(status)
+
     const saved = savedGame()
-    const labels = [`Play  -  level ${nextUnplayed()}`, 'Levels', 'Quit']
+    const onOff = (v) => (v ? 'On' : 'Off')
+    const labels = [`Play  -  level ${nextUnplayed()}`, 'Levels', `Sound: ${onOff(settings.sound)}`,
+                    `Music: ${onOff(settings.music)}`, 'Quit']
     if (saved) labels.unshift(`Continue  -  level ${saved.level}  (${clock(saved.elapsed)})`)
-    const list = buttonList(view, labels, saved ? 410 : 470, (i) => {
-      play('chime')
+    const list = buttonList(view, labels, saved ? 315 : 355, (i, b) => {
       const choice = labels[i]
+      if (choice.startsWith('Sound')) {
+        settings.sound = !settings.sound
+        saveSettings()
+        labels[i] = `Sound: ${onOff(settings.sound)}`
+        b.setLabel(labels[i])
+        play('chime')
+        return
+      }
+      if (choice.startsWith('Music')) {
+        settings.music = !settings.music
+        saveSettings()
+        music(settings.music)
+        labels[i] = `Music: ${onOff(settings.music)}`
+        b.setLabel(labels[i])
+        play('chime')
+        return
+      }
+      play('chime')
       if (choice.startsWith('Continue')) show(gameScreen(saved.level, saved))
       else if (choice.startsWith('Play')) show(gameScreen(nextUnplayed()))
       else if (choice === 'Levels') show(levelsScreen())
       else quit()
-    }, { width: 700 })
+    }, { width: 720, height: 96, gap: 20, size: 40 })
     return {
       view,
+      rebuild: () => menuScreen(),
       key(key) {
         if (key === 'Back') {
           quit()
@@ -195,12 +246,13 @@ function play(name) {
   }
 
   function quit() {
-    // A ScreenKit host that can leave (Android TV) closes the app; in a browser
-    // tab a script cannot close the window, so say goodbye instead.
+    // A ScreenKit host that can leave (Android TV, a handheld's launcher) closes
+    // the app; a desktop window or a browser tab cannot be closed by a script.
+    music(false)
     window.close()
     const bye = new Container()
     const t = text('Thanks for playing!', 72)
-    t.position.set(W / 2, H / 2)
+    t.position.set(L.W / 2, H / 2)
     bye.addChild(t)
     show({ view: bye, key: () => false })
   }
@@ -209,23 +261,31 @@ function play(name) {
 
   function levelsScreen(selected = nextUnplayed()) {
     const view = new Container()
-    const title = text('Choose a level', 84)
-    title.position.set(W / 2, 140)
+    const title = text('Choose a level', 80)
+    title.position.set(L.W / 2, 110)
     view.addChild(title)
+    // As many columns as the screen is wide for: 5 on a TV, 4 at 4:3, 3 square.
+    const cols = L.W >= 1600 ? 5 : L.W >= 1300 ? 4 : 3
+    const rows = Math.ceil(LEVELS.length / cols)
+    const gap = 26
+    const tileW = Math.min(300, (L.W - 120 - (cols - 1) * gap) / cols)
+    const tileH = Math.min(310, (H - 200 - 90 - (rows - 1) * gap) / rows)
+    const left = (L.W - (cols * tileW + (cols - 1) * gap)) / 2
+    const k = tileH / 310
     const tiles = LEVELS.map((level, i) => {
       const c = new Container()
       const box = new Graphics()
-      const n = text(String(level.level), 96)
-      n.position.set(150, 110)
-      const name = text(level.name, 34, C.dim)
-      name.position.set(150, 210)
-      const badge = text('', 30, C.good)
-      badge.position.set(150, 262)
+      const n = text(String(level.level), Math.round(96 * Math.max(k, 0.6)))
+      n.position.set(tileW / 2, tileH * 0.36)
+      const name = text(level.name, Math.round(34 * Math.max(k, 0.75)), C.dim)
+      name.position.set(tileW / 2, tileH * 0.68)
+      const badge = text('', Math.round(30 * Math.max(k, 0.75)), C.good)
+      badge.position.set(tileW / 2, tileH * 0.85)
       c.addChild(box, n, name, badge)
-      c.position.set(160 + (i % 5) * 330, 270 + Math.floor(i / 5) * 360)
+      c.position.set(left + (i % cols) * (tileW + gap), 200 + Math.floor(i / cols) * (tileH + gap))
       c.draw = (focused) => {
         const open = unlocked(level.level)
-        box.clear().roundRect(0, 0, 300, 310, 24)
+        box.clear().roundRect(0, 0, tileW, tileH, 22)
           .fill(focused ? C.panelHi : C.panel)
           .stroke({ width: focused ? 6 : 2, color: focused ? C.focus : C.line })
         n.tint = !open ? C.locked : focused ? C.focus : C.text
@@ -237,20 +297,21 @@ function play(name) {
       view.addChild(c)
       return c
     })
-    const hint = text('OK to play  -  Back for the menu', 34, C.dim)
-    hint.position.set(W / 2, 1020)
+    const hint = text('OK to play  -  Back for the menu', 32, C.dim)
+    hint.position.set(L.W / 2, 1040)
     view.addChild(hint)
     let focus = selected - 1
     const refresh = () => tiles.forEach((t, i) => t.draw(i === focus))
     refresh()
     return {
       view,
+      rebuild: () => levelsScreen(focus + 1),
       key(key) {
-        const moves = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -5, ArrowDown: 5 }
+        const moves = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -cols, ArrowDown: cols }
         if (key in moves) {
           const next = focus + moves[key]
-          if (next >= 0 && next < tiles.length && !(key === 'ArrowLeft' && focus % 5 === 0) &&
-              !(key === 'ArrowRight' && focus % 5 === 4)) {
+          if (next >= 0 && next < tiles.length && !(key === 'ArrowLeft' && focus % cols === 0) &&
+              !(key === 'ArrowRight' && focus % cols === cols - 1)) {
             focus = next
             play('click')
             refresh()
@@ -267,6 +328,7 @@ function play(name) {
           return true
         }
         if (key === 'Back') {
+          play('back')
           show(menuScreen())
           return true
         }
@@ -285,108 +347,155 @@ function play(name) {
     let mistakes = resume ? resume.mistakes : 0
     let elapsed = resume ? resume.elapsed : 0
     let lastSave = elapsed
-    const saveGame = () => {
-      lastSave = elapsed
-      write(GAME, { level: level.level, cells, elapsed, mistakes })
-    }
-    let cursor = givens.indexOf(0)
+    let cursor = Math.max(0, cells.findIndex((v) => !v))
     let area = 'board'       // 'board' | 'side'
     let sideFocus = 0
     let overlay = null       // the picker, pause or complete layer
     let done = false
+    const saveGame = () => {
+      lastSave = elapsed
+      write(GAME, { level: level.level, cells, elapsed, mistakes })
+    }
+
+    // Geometry for this screen shape.
+    const compact = L.mode === 'compact'
+    const CELL = compact ? 84 : 104
+    const BOARD = CELL * 9
+    const BX = compact ? (L.W - BOARD) / 2 : Math.max(50, (L.W - (BOARD + 80 + 420)) / 2)
+    const BY = compact ? 36 : (H - BOARD) / 2
+    const SX = BX + BOARD + 70                                  // side panel, beside the board
+    const SW = compact ? 0 : Math.min(420, L.W - SX - 40)
 
     const view = new Container()
-    const CELL = 104
-    const BX = 120
-    const BY = (H - CELL * 9) / 2
     const board = new Graphics()
     const highlight = new Graphics()
     const digits = []
     view.addChild(highlight, board)
     for (let i = 0; i < 81; i++) {
-      const t = text('', 64)
-      t.position.set(BX + (i % 9) * CELL + CELL / 2, BY + Math.floor(i / 9) * CELL + CELL / 2 + 4)
+      const t = text('', Math.round(CELL * 0.62))
+      t.position.set(BX + (i % 9) * CELL + CELL / 2, BY + Math.floor(i / 9) * CELL + CELL / 2 + 3)
       digits.push(t)
       view.addChild(t)
     }
-    // The grid lines, drawn once.
     for (let k = 0; k <= 9; k++) {
       const thick = k % 3 === 0
       const w = thick ? 6 : 2
       const color = thick ? C.thick : C.line
-      board.rect(BX + k * CELL - w / 2, BY - 3, w, CELL * 9 + 6).fill(color)
-      board.rect(BX - 3, BY + k * CELL - w / 2, CELL * 9 + 6, w).fill(color)
+      board.rect(BX + k * CELL - w / 2, BY - 3, w, BOARD + 6).fill(color)
+      board.rect(BX - 3, BY + k * CELL - w / 2, BOARD + 6, w).fill(color)
     }
 
-    // The side panel.
-    const SX = 1160
-    const title = text(`Level ${level.level}`, 84, C.focus, 0)
-    title.position.set(SX, 170)
-    const name = text(level.name, 44, C.dim, 0)
-    name.position.set(SX, 250)
-    const timeText = text('0:00', 56, C.text, 0)
-    timeText.position.set(SX, 360)
-    const mistakeText = text('Mistakes: 0', 44, C.dim, 0)
-    mistakeText.position.set(SX, 440)
-    const leftText = text('', 44, C.dim, 0)
-    leftText.position.set(SX, 510)
-    view.addChild(title, name, timeText, mistakeText, leftText)
+    // The panel: beside the board, or a row beneath it on a square screen.
     const sideLabels = ['Hint', 'Restart', 'Menu']
-    const side = sideLabels.map((label, i) => {
-      const b = button(label, 400, 100, 40)
-      b.position.set(SX, 610 + i * 125)
-      view.addChild(b)
-      return b
-    })
-    const help = text('Arrows move  -  OK picks a number  -  digits type one  -  Back pauses', 30, C.dim)
-    help.position.set(W / 2, 1050)
-    view.addChild(help)
+    let side, timeText, mistakeText, leftText
+    if (compact) {
+      const infoY = BY + BOARD + 44
+      const info = text(`Level ${level.level}  -  ${level.name}`, 34, C.focus, 0)
+      info.position.set(BX, infoY)
+      timeText = text('0:00', 34, C.text, 1)
+      timeText.position.set(BX + BOARD, infoY)
+      mistakeText = text('', 28, C.dim, 0)
+      mistakeText.position.set(BX, infoY + 42)
+      leftText = text('', 28, C.dim, 1)
+      leftText.position.set(BX + BOARD, infoY + 42)
+      view.addChild(info, timeText, mistakeText, leftText)
+      const bw = (BOARD - 2 * 24) / 3
+      side = sideLabels.map((label, i) => {
+        const b = button(label, bw, 74, 34)
+        b.position.set(BX + i * (bw + 24), H - 74 - 24)
+        view.addChild(b)
+        return b
+      })
+    } else {
+      const big = SW >= 380
+      const title = text(`Level ${level.level}`, big ? 80 : 64, C.focus, 0)
+      title.position.set(SX, BY + 60)
+      const name = text(level.name, big ? 42 : 36, C.dim, 0)
+      name.position.set(SX, BY + 135)
+      timeText = text('0:00', big ? 54 : 46, C.text, 0)
+      timeText.position.set(SX, BY + 235)
+      mistakeText = text('', big ? 40 : 34, C.dim, 0)
+      mistakeText.position.set(SX, BY + 310)
+      leftText = text('', big ? 40 : 34, C.dim, 0)
+      leftText.position.set(SX, BY + 370)
+      view.addChild(title, name, timeText, mistakeText, leftText)
+      side = sideLabels.map((label, i) => {
+        const b = button(label, SW, 96, 40)
+        b.position.set(SX, BY + BOARD - 3 * 96 - 2 * 24 + i * 120)
+        view.addChild(b)
+        return b
+      })
+      const help = text('Arrows move  -  OK picks a number  -  Back pauses', 28, C.dim)
+      help.position.set(L.W / 2, H - 22)
+      view.addChild(help)
+    }
+    // Leaving the board toward the panel: right from the last column, or down
+    // from the last row when the panel is beneath it.
+    const toSide = compact ? 'ArrowDown' : 'ArrowRight'
+    const fromSide = compact ? 'ArrowUp' : 'ArrowLeft'
+    const sideStep = compact ? ['ArrowLeft', 'ArrowRight'] : ['ArrowUp', 'ArrowDown']
 
+    const unitOf = (i) => {
+      const r = Math.floor(i / 9), c = i % 9
+      return { r, c, b: Math.floor(r / 3) * 3 + Math.floor(c / 3) }
+    }
     const conflicts = (i, v) => {
       if (!v) return false
-      const r = Math.floor(i / 9), c = i % 9
+      const a = unitOf(i)
       for (let k = 0; k < 81; k++) {
         if (k === i || cells[k] !== v) continue
-        const kr = Math.floor(k / 9), kc = k % 9
-        if (kr === r || kc === c || (Math.floor(kr / 3) === Math.floor(r / 3) && Math.floor(kc / 3) === Math.floor(c / 3))) return true
+        const b = unitOf(k)
+        if (b.r === a.r || b.c === a.c || b.b === a.b) return true
       }
       return false
+    }
+    // Is every cell of this row, column or box right?
+    const unitDone = (kind, n) => {
+      for (let k = 0; k < 81; k++) if (unitOf(k)[kind] === n && cells[k] !== solution[k]) return false
+      return true
     }
 
     function draw() {
       highlight.clear()
-      const cr = Math.floor(cursor / 9), cc = cursor % 9
+      const cur = unitOf(cursor)
       const value = cells[cursor]
       for (let i = 0; i < 81; i++) {
-        const r = Math.floor(i / 9), c = i % 9
-        const peer = r === cr || c === cc || (Math.floor(r / 3) === Math.floor(cr / 3) && Math.floor(c / 3) === Math.floor(cc / 3))
+        const u = unitOf(i)
+        const peer = u.r === cur.r || u.c === cur.c || u.b === cur.b
         const same = value && cells[i] === value
         if (area === 'board' && (same || peer)) {
-          highlight.rect(BX + c * CELL, BY + r * CELL, CELL, CELL).fill(same ? C.same : C.peer)
+          highlight.rect(BX + u.c * CELL, BY + u.r * CELL, CELL, CELL).fill(same ? C.same : C.peer)
         }
         const d = digits[i]
         d.text = cells[i] ? String(cells[i]) : ''
         d.tint = givens[i] ? C.given : conflicts(i, cells[i]) || (cells[i] && cells[i] !== solution[i]) ? C.wrong : C.entry
       }
       if (area === 'board') {
-        highlight.rect(BX + cc * CELL + 4, BY + cr * CELL + 4, CELL - 8, CELL - 8).stroke({ width: 6, color: C.focus })
+        highlight.rect(BX + cur.c * CELL + 4, BY + cur.r * CELL + 4, CELL - 8, CELL - 8).stroke({ width: 6, color: C.focus })
       }
       side.forEach((b, i) => b.setFocus(area === 'side' && i === sideFocus))
       mistakeText.text = `Mistakes: ${mistakes}`
       leftText.text = `Cells left: ${cells.filter((v) => !v).length}`
     }
 
-    function place(value) {
+    function place(value, sfx) {
       if (done || givens[cursor]) {
         play('error')
         return
       }
+      const u = unitOf(cursor)
+      const before = { r: unitDone('r', u.r), c: unitDone('c', u.c), b: unitDone('b', u.b) }
       cells[cursor] = value
       if (value && value !== solution[cursor]) {
         mistakes++
         play('error')
+      } else if (!value) {
+        play('erase')
       } else {
-        play(value ? 'chime' : 'click')
+        // Finishing a row, column or box gets its own little arpeggio.
+        const finished = (!before.r && unitDone('r', u.r)) || (!before.c && unitDone('c', u.c)) ||
+                         (!before.b && unitDone('b', u.b))
+        play(finished ? 'unit' : sfx || 'place')
       }
       draw()
       if (cells.every((v, i) => v === solution[i])) complete()
@@ -411,16 +520,16 @@ function play(name) {
 
     function pause() {
       saveGame()
+      play('back')
       overlay = modal('Paused', `Level ${level.level}  -  ${clock(elapsed)}`, ['Resume', 'Restart', 'Levels', 'Quit to menu'],
         (choice) => {
           if (choice === 'Resume') closeOverlay()
           else if (choice === 'Restart') {
             write(GAME, null)
             show(gameScreen(level.level))
-          }
-          else if (choice === 'Levels') show(levelsScreen(level.level))
+          } else if (choice === 'Levels') show(levelsScreen(level.level))
           else show(menuScreen())
-        }, () => closeOverlay())
+        }, () => { play('back'); closeOverlay() })
     }
 
     function closeOverlay() {
@@ -434,13 +543,14 @@ function play(name) {
     // A dimmed layer over the board with a title, a line and a button list.
     function modal(heading, line, labels, onChoose, onBack) {
       const layer = new Container()
-      const dim = new Graphics().rect(0, 0, W, H).fill({ color: 0x000000, alpha: 0.72 })
-      const card = new Graphics().roundRect(W / 2 - 420, 140, 840, 270 + labels.length * 140, 32)
+      const cardW = Math.min(840, L.W - 80)
+      const dim = new Graphics().rect(0, 0, L.W, H).fill({ color: 0x000000, alpha: 0.72 })
+      const card = new Graphics().roundRect(L.W / 2 - cardW / 2, 140, cardW, 270 + labels.length * 140, 32)
         .fill(C.panel).stroke({ width: 3, color: C.line })
-      const h = text(heading, 84, C.focus)
-      h.position.set(W / 2, 230)
+      const h = text(heading, 80, C.focus)
+      h.position.set(L.W / 2, 230)
       const l = text(line, 40, C.dim)
-      l.position.set(W / 2, 310)
+      l.position.set(L.W / 2, 310)
       layer.addChild(dim, card, h, l)
       const list = buttonList(layer, labels, 390, (i) => { play('chime'); onChoose(labels[i]) })
       view.addChild(layer)
@@ -456,22 +566,22 @@ function play(name) {
       }
     }
 
-    // The number picker: 1-9 and erase, in a 4-row pad beside the cell.
+    // The number picker: 1-9 and Clear. Beside the board in the panel, or over
+    // the board's middle on a square screen, never on the cell being filled.
     function picker() {
       const layer = new Container()
-      // In the side panel, level with the cell's row where it fits: always
-      // beside the board, never over the cell being filled.
-      const P = 120
+      const P = compact ? 110 : Math.min(120, (SW - 20) / 3)
+      const px = compact ? L.W / 2 - (P * 3) / 2 : SX + (SW - P * 3) / 2
       const cr = Math.floor(cursor / 9)
-      const px = SX + 20
-      const py = Math.max(60, Math.min(BY + cr * CELL - P, H - P * 4 - 80))
+      let py = compact ? BY + 3 * CELL - P / 2 : Math.max(60, Math.min(BY + cr * CELL - P, H - P * 4 - 80))
+      if (compact && cr >= 3 && cr <= 5) py = cr === 3 ? BY + 4 * CELL + 10 : BY + 10
       const back = new Graphics().roundRect(px - 20, py - 20, P * 3 + 40, P * 4 + 40, 24)
         .fill(C.panel).stroke({ width: 4, color: C.focus })
       layer.addChild(back)
       const keys = [1, 2, 3, 4, 5, 6, 7, 8, 9, 0]
       const boxes = keys.map((v, i) => {
         const g = new Graphics()
-        const t = text(v ? String(v) : 'Clear', v ? 64 : 36)
+        const t = text(v ? String(v) : 'Clear', v ? Math.round(P * 0.53) : Math.round(P * 0.3))
         const x = px + (i < 9 ? (i % 3) * P : 0), y = py + Math.floor(i / 3) * P
         t.position.set(x + (i < 9 ? P / 2 : (P * 3) / 2), y + P / 2 + 3)
         layer.addChild(g, t)
@@ -489,6 +599,7 @@ function play(name) {
         view: layer,
         key(key) {
           if (key === 'Back') {
+            play('back')
             closeOverlay()
             return true
           }
@@ -517,11 +628,11 @@ function play(name) {
 
     function moveBoard(key) {
       const r = Math.floor(cursor / 9), c = cursor % 9
-      if (key === 'ArrowRight' && c === 8) {
+      if (key === toSide && (compact ? r === 8 : c === 8)) {
         area = 'side'
-        sideFocus = Math.min(2, Math.floor(r / 3))
+        sideFocus = compact ? Math.min(2, Math.floor(c / 3)) : Math.min(2, Math.floor(r / 3))
       } else if (key === 'ArrowLeft') cursor = r * 9 + Math.max(0, c - 1)
-      else if (key === 'ArrowRight') cursor = r * 9 + c + 1
+      else if (key === 'ArrowRight') cursor = r * 9 + Math.min(8, c + 1)
       else if (key === 'ArrowUp') cursor = Math.max(0, r - 1) * 9 + c
       else if (key === 'ArrowDown') cursor = Math.min(8, r + 1) * 9 + c
       play('click')
@@ -537,11 +648,13 @@ function play(name) {
         if (i < 0) return
         cursor = i
         area = 'board'
-        place(solution[i])
+        place(solution[i], 'hint')
       } else if (label === 'Restart') {
+        play('chime')
         write(GAME, null)
         show(gameScreen(level.level))
       } else {
+        play('back')
         show(menuScreen())
       }
     }
@@ -549,6 +662,12 @@ function play(name) {
     draw()
     return {
       view,
+      // A new shape: save, and lay the same game out again.
+      rebuild: () => {
+        if (done) return menuScreen()
+        saveGame()
+        return gameScreen(level.level, savedGame())
+      },
       tick(dt) {
         if (!done && !overlay) {
           elapsed += dt
@@ -564,16 +683,15 @@ function play(name) {
           return true
         }
         if (area === 'side') {
-          if (key === 'ArrowLeft') {
+          if (key === fromSide) {
             area = 'board'
             play('click')
             draw()
-          } else if (key === 'ArrowUp' || key === 'ArrowDown') {
-            sideFocus = Math.max(0, Math.min(2, sideFocus + (key === 'ArrowUp' ? -1 : 1)))
+          } else if (key === sideStep[0] || key === sideStep[1]) {
+            sideFocus = Math.max(0, Math.min(2, sideFocus + (key === sideStep[0] ? -1 : 1)))
             play('click')
             draw()
           } else if (key === 'Enter') {
-            play('chime')
             sideAction()
           }
           return true
@@ -584,7 +702,10 @@ function play(name) {
         }
         if (key === 'Enter') {
           if (givens[cursor]) play('error')
-          else overlay = picker()
+          else {
+            play('click')
+            overlay = picker()
+          }
           return true
         }
         if (/^[1-9]$/.test(key)) {
@@ -601,7 +722,8 @@ function play(name) {
   }
 
   show(menuScreen())
-  console.log(`[sudoku] ready: ${LEVELS.length} levels, ${Object.keys(progress.solved).length} solved`)
+  console.log(`[sudoku] ready: ${LEVELS.length} levels, ${Object.keys(progress.solved).length} solved, ` +
+              `layout ${L.mode} (${L.W}x${H} design for ${app.screen.width}x${app.screen.height})`)
   // Demo mode, only in a build that asks for it (src/autoplay.js).
   if (import.meta.env.VITE_SUDOKU_AUTOPLAY) {
     const { autoplay } = await import('./autoplay.js')
