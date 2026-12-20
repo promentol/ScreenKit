@@ -126,13 +126,55 @@ Something not working? `npx screenkit doctor` checks your app, its bundler and t
 
 ### How it compares
 
-| | Cordova / Capacitor | Expo | **ScreenKit** |
+Electron, Cordova and Capacitor ship a browser engine with your app, or borrow the system's. Expo
+ships React Native. ScreenKit ships neither: your web build runs straight on the GPU, which is what
+gets it onto consoles, TV sticks and 1 GB handhelds that a browser engine doesn't fit or isn't allowed on.
+
+| | Electron | Cordova / Capacitor | Expo | **ScreenKit** |
+|---|---|---|---|---|
+| Your app | a web app | a web app | React Native | **a web app** (Vite / esbuild / webpack) |
+| Runs in | its own Chromium + Node.js | the system WebView | native views | **WebGL, with no browser and no WebView** |
+| JavaScript | V8 (JIT), parsed at start-up | the WebView's engine | Hermes bytecode | **Hermes bytecode, or SpiderMonkey with JIT** |
+| HTML and CSS layout | ✅ full | ✅ full | ❌ native components | ❌ **canvas and WebGL only** |
+| Memory, a minimal app | ~100 to 300 MB reported | a WebView renderer on top of the app | a native app's | **55 to 85 MB** measured, a whole Phaser game |
+| Download, "Hello World" | ~115 MB | a few MB (the WebView is the OS's) | tens of MB | **the runtime (tens of MB) plus your package** |
+| Per-app native build | electron-builder | yes | yes (prebuild / EAS Build) | **no: a prebuilt runtime** |
+| Dev app on the device | ❌ | ❌ | Expo Go | **ScreenKit Go** |
+
+**Where it runs.** Consoles and handhelds first, because that is where the others stop.
+
+| Platform | Electron | Cordova / Capacitor | Expo | **ScreenKit** |
+|---|---|---|---|---|
+| 🎮 PlayStation 5, Xbox Series, Nintendo Switch | ❌ | ❌ | ❌ | 🔒 **private ports**: [contact us](https://github.com/promentol) |
+| 🎮 Steam Deck, ROG Ally, Claw, Legion Go | ⚠️ as a desktop app, a full Chromium | ❌ | ❌ | 🚧 **native, through Linux or Windows** |
+| 🕹️ Retro handhelds, 1 GB (Batocera, PortMaster OSes) | ❌ too heavy | ❌ | ❌ | ✅ **Batocera today**, 📋 PortMaster planned |
+| 📺 Apple TV | ❌ | ❌ tvOS has no WebView | ✅ react-native-tvos | ✅ |
+| 📺 Android TV, Google TV, Fire TV | ❌ | ⚠️ through the stick's WebView | ✅ react-native-tvos | ✅ |
+| 🖥️ macOS, Windows, Linux | ✅ | ⚠️ through Electron | ❌ | ✅ macOS, 🚧 Linux and Windows |
+| 📱 iOS, Android phones | ❌ | ✅ | ✅ | 🚧 `screenkit build ios`, Android APKs |
+
+**What your code can use.**
+
+| Web feature | Electron | Cordova / Capacitor | **ScreenKit** |
 |---|---|---|---|
-| Your app | a web app | React Native | **a web app** (Vite / esbuild / webpack) |
-| Runs in | the system WebView | native views | **WebGL, with no WebView** |
-| Targets | phones | phones, and TVs through react-native-tvos | **TVs, consoles, handhelds, desktop** |
-| Per-app native build | yes | yes (prebuild / EAS Build) | **no, a prebuilt runtime** |
-| Dev app on the device | no | Expo Go | **ScreenKit Go** |
+| HTML layout, CSS | ✅ | ✅ | ❌ by design: draw to a `<canvas>` |
+| DOM | ✅ full | ✅ full | ⚠️ the subset engines use: element tree, selectors, events, attributes |
+| WebGL 1 and 2 | ✅ | ✅ (the WebView's) | ✅ ANGLE on Apple, the GPU's GLES elsewhere |
+| Canvas 2D | ✅ | ✅ | ⚠️ a software subset, for text and sprites |
+| Web Audio | ✅ | ✅ | ✅ a native audio graph, every node but worklets |
+| `<video>`, `<audio>` | ✅ | ✅ | ✅ the platform's player: AVPlayer, ExoPlayer, libvlc |
+| DRM | ⚠️ Widevine through the castLabs fork | ⚠️ the WebView's | ✅ FairPlay, Widevine, ClearKey |
+| `fetch`, XHR, WebSocket, EventSource | ✅ | ✅ | ✅ on each platform's own network stack |
+| `localStorage`, `sessionStorage` | ✅ | ✅ | ✅ persistent |
+| IndexedDB | ✅ | ✅ | ❌ |
+| Gamepad API | ✅ | ⚠️ varies by WebView | ✅ with rumble |
+| Web Workers, `OffscreenCanvas` | ✅ | ✅ | ❌ |
+| `<iframe>` | ✅ | ✅ | ✅ as a second runtime, with `postMessage` |
+| Node.js APIs | ✅ | ❌ (plugins instead) | ❌ |
+
+The memory and download figures for the other tools are published reports, not our measurements;
+ScreenKit's come from [`EMBEDDED_LINUX_EXPERIMENTS.md`](EMBEDDED_LINUX_EXPERIMENTS.md) (a Raspberry Pi
+running Phaser). See [Compared with Electron on Linux](#compared-with-electron-on-linux) for the detail.
 
 ---
 
