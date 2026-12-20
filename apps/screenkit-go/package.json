@@ -1,0 +1,27 @@
+{
+  "name": "@screenkit/go-launcher",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "ScreenKit Go's launcher: lists the dev servers on the LAN and opens one. A Blits app, packed into the Go builds as launcher.skpkg.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "build:screenkit": "screenkit build",
+    "screenkit:dev": "screenkit dev",
+    "screenkit:build": "screenkit build",
+    "screenkit:run": "screenkit run macos",
+    "test": "node --test test"
+  },
+  "dependencies": {
+    "@lightningjs/blits": "^2.9.0"
+  },
+  "devDependencies": {
+    "@lightningjs/msdf-generator": "^1.3.0",
+    "@screenkit/cli": "*",
+    "@screenkit/vite-plugin": "*",
+    "@vitejs/plugin-legacy": "^7.2.1",
+    "terser": "^5.51.2",
+    "vite": "^7.0.0"
+  }
+}

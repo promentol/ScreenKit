@@ -9,6 +9,10 @@
 
 add_library(screenkit SHARED jni/HostMain.cpp ../host/Host.cpp ../host/FramePacing.cpp)
 target_link_libraries(screenkit PRIVATE screenkit-core)
+# ScreenKit Go (-Pscreenkit.go): the development client and NsdManager's JNI half.
+if(SCREENKIT_DEV_CLIENT)
+  target_link_libraries(screenkit PRIVATE screenkit-dev)
+endif()
 target_compile_definitions(screenkit PRIVATE SCREENKIT_RUNTIME_VERSION=${SCREENKIT_RUNTIME_VERSION})
 target_compile_options(screenkit PRIVATE -Wall -Wextra)
 # The prelude still compiles with the build, so a syntax error in dom-shim.js

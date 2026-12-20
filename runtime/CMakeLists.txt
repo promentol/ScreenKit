@@ -30,9 +30,12 @@ if(NOT DEFINED SCREENKIT_TARGET)
       set(SCREENKIT_TARGET "android-arm64")
     elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "armeabi-v7a")
       set(SCREENKIT_TARGET "android-arm32")
+    elseif(CMAKE_ANDROID_ARCH_ABI STREQUAL "x86_64")
+      # Chromebooks, x86 Android TV boxes, and the x86_64 emulator image.
+      set(SCREENKIT_TARGET "android-x86_64")
     else()
       message(FATAL_ERROR
-        "no prebuilts target for Android ABI ${CMAKE_ANDROID_ARCH_ABI}: arm64-v8a and armeabi-v7a are the targets")
+        "no prebuilts target for Android ABI ${CMAKE_ANDROID_ARCH_ABI}: arm64-v8a, armeabi-v7a and x86_64 are the targets")
     endif()
   elseif(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
     # CMake expands CMAKE_OSX_SYSROOT to the full SDK path, so match case-
@@ -68,6 +71,8 @@ if(NOT DEFINED SCREENKIT_TARGET)
       set(SCREENKIT_TARGET "linux-arm64")
     elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(x86_64|AMD64)$")
       set(SCREENKIT_TARGET "linux-x86_64")
+    elseif(CMAKE_SYSTEM_PROCESSOR MATCHES "^(armv7l|armv7|armhf|arm)$")
+      set(SCREENKIT_TARGET "linux-armhf")
     else()
       message(FATAL_ERROR "no prebuilts target for Linux on ${CMAKE_SYSTEM_PROCESSOR}")
     endif()
@@ -98,6 +103,20 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SCREENKIT_RUNT
 message(STATUS "runtimeVersion ${SCREENKIT_RUNTIME_VERSION}")
 
 option(SCREENKIT_BUILD_TESTS "Build runtime/tests" ON)
+# The development client (runtime/dev: `__screenkit.dev`, dev-client.js, LAN
+# discovery): what `screenkit dev` and ScreenKit Go run an app through. A library
+# of its own, outside the core, linked into the host only when this is on. On by
+# default only for the macOS host, the one target `screenkit dev` drives
+# directly; every other target is built without it -- ScreenKit Go's Android
+# build turns it on -- so a release runtime cannot evaluate source a server
+# sends.
+if(APPLE AND NOT CMAKE_SYSTEM_NAME MATCHES "tvOS|iOS")
+  set(_screenkit_dev_default ON)
+else()
+  set(_screenkit_dev_default OFF)
+endif()
+option(SCREENKIT_DEV_CLIENT "Build the development client into the host" ${_screenkit_dev_default})
+message(STATUS "dev client: ${SCREENKIT_DEV_CLIENT}")
 set(SCREENKIT_SANITIZE "" CACHE STRING
     "Sanitizers to build with, e.g. address or address,undefined")
 
@@ -148,6 +167,12 @@ endif()
 # ---- core -------------------------------------------------------------------
 add_library(screenkit-core STATIC
   core/src/Log.cpp
+  core/src/audio/AudioDecode.cpp
+  core/src/audio/AudioEngine.cpp
+  core/src/audio/Fft.cpp
+  core/src/audio/Graph.cpp
+  core/src/audio/Nodes.cpp
+  core/src/bindings/Audio.cpp
   core/src/bindings/Canvas.cpp
   core/src/bindings/Console.cpp
   core/src/bindings/Gamepads.cpp
@@ -156,6 +181,8 @@ add_library(screenkit-core STATIC
   core/src/bindings/Instance.cpp
   core/src/bindings/ImageDecode.cpp
   core/src/bindings/Net.cpp
+  core/src/bindings/Storage.cpp
+  core/src/bindings/StorageFile.cpp
   core/src/bindings/Text.cpp
   core/src/bindings/WebGL.cpp
   core/src/bundle/Package.cpp
@@ -203,6 +230,7 @@ else()
 endif()
 if(APPLE)
   target_sources(screenkit-core PRIVATE
+    core/src/bindings/StorageApple.mm
     core/src/gfx/GlSurface.cpp
     core/src/gfx/MetalLayerSize.mm
     core/src/gfx/angle_stubs.mm)
@@ -210,6 +238,17 @@ else()
   target_sources(screenkit-core PRIVATE core/src/gfx/GlSurfaceSdl.cpp)
 endif()
 target_compile_options(screenkit-core PRIVATE -Wall -Wextra)
+
+# ---- audio decoders ----------------------------------------------------------
+# decodeAudioData's WAV, MP3 and Ogg Vorbis decoders: dr_wav, dr_mp3 and
+# stb_vorbis, single files pinned by sha256 (tools/vendor/audio-decoders.sh,
+# checked at configure time). Their implementations compile in one translation
+# unit of their own, without -Wall -Wextra: upstream's code, used as pinned.
+include(cmake/AudioDecodersVendored.cmake)
+add_library(screenkit-audio-decoders STATIC core/src/audio/AudioDecoders.cpp)
+target_link_libraries(screenkit-audio-decoders PRIVATE screenkit::audio-decoders-headers)
+set_target_properties(screenkit-audio-decoders PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(screenkit-core PRIVATE screenkit-audio-decoders)
 set_target_properties(screenkit-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ---- the HTTP client -------------------------------------------------------------
@@ -483,15 +522,21 @@ add_custom_command(
 add_custom_target(screenkit-dom-shim ALL DEPENDS "${SCREENKIT_DOM_SHIM_HBC}")
 endif()
 
+# ---- the development client --------------------------------------------------
+# runtime/dev/CMakeLists.txt: the screenkit-dev library and dev-client.hbc.
+if(SCREENKIT_DEV_CLIENT)
+  add_subdirectory(dev)
+endif()
+
 # ---- @screenkit/shaka, for the media rows ------------------------------------
-# The Shaka-shaped player (packages/@screenkit/shaka) is app code, bundled by an
+# The Shaka-shaped player (packages/shaka) is app code, bundled by an
 # app's own build; the media rows load it the way the suite loads the prelude:
 # compiled by the pinned hermesc beside the host, so a syntax error fails the
 # build. tests/ShakaScript.cmake turns the module into a script. Only where the
 # suite is built (see the tests section below): not for tvOS.
 if(SCREENKIT_BUILD_TESTS AND ((APPLE AND NOT CMAKE_SYSTEM_NAME STREQUAL "tvOS") OR ANDROID
                               OR CMAKE_SYSTEM_NAME STREQUAL "Linux"))
-  set(SCREENKIT_SHAKA_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../packages/@screenkit/shaka/src/index.js")
+  set(SCREENKIT_SHAKA_SOURCE "${CMAKE_CURRENT_SOURCE_DIR}/../packages/shaka/src/index.js")
   set(SCREENKIT_SHAKA_SCRIPT "${CMAKE_BINARY_DIR}/shaka-script.js")
   set(SCREENKIT_SHAKA_HBC "${CMAKE_BINARY_DIR}/shaka.hbc")
   add_custom_command(

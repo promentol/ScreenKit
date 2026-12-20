@@ -1922,7 +1922,9 @@ MediaCapabilities mediaCapabilities() {
   // No key system: VLC 3 decrypts no CENC and has no Widevine (spec-video-player.md).
   caps.containers = {"video/mp4",  "audio/mp4",   "video/webm", "audio/webm", "video/mp2t",
                      "application/vnd.apple.mpegurl", "application/x-mpegurl", "audio/mpegurl",
-                     "application/dash+xml"};
+                     "application/dash+xml",
+                     // <audio>: VLC's demuxers and decoders for the common audio files.
+                     "audio/mpeg", "audio/wav", "audio/ogg", "audio/aac", "audio/flac"};
   // VLC's avcodec decodes each of these in software where the ScreenKit plugin
   // has no hardware for it.
   caps.codecs = {"avc1", "avc3", "hvc1", "hev1", "vp08", "vp09", "mp4a", "ac-3", "ec-3", "opus", "flac"};

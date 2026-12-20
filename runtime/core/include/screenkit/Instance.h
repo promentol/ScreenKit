@@ -46,8 +46,8 @@ class Runtime;
 /// and `allow-media` gates `__screenkit.media`. `allow-background-audio` and
 /// `allow-background-timers` are accepted and reported but gate nothing yet:
 /// the freeze gate is all-or-nothing, so a `Paused` instance keeps neither.
-/// `allow-storage` gates nothing today -- this runtime has no storage API at all
-/// -- so it is accepted and reserved, and says so once. An unknown token is
+/// `allow-storage` gates `__screenkit.storage`, so a sandboxed page without it
+/// has no localStorage (reading it throws SecurityError). An unknown token is
 /// ignored with a one-time warning, as a browser ignores one.
 struct SandboxPolicy {
   /// False for a top-level runtime and for an `<iframe>` with no `sandbox`
@@ -61,6 +61,7 @@ struct SandboxPolicy {
 
   bool network() const { return !sandboxed || allowNetwork; }
   bool media() const { return !sandboxed || allowMedia; }
+  bool storage() const { return !sandboxed || allowStorage; }
   bool backgroundAudio() const { return !sandboxed || allowBackgroundAudio; }
   bool backgroundTimers() const { return !sandboxed || allowBackgroundTimers; }
 };

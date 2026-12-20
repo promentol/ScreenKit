@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+  The host's own colour. `screenkit build android` generates the app's
+  (packages/cli/src/assets/generate.js) under the same names, in a build-type
+  resource directory, so the app's replace these.
+-->
+<resources>
+    <color name="screenkit_background">#0A0A14</color>
+</resources>

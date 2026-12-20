@@ -72,7 +72,7 @@ build() {
         cmake -S /bench -B /bench/build/hermes -G Ninja -DBENCH_HERMES=ON -DHERMES_DIR=/bench/build/hermes-jit \
             >/tmp/configure.log || { cat /tmp/configure.log; exit 1; }
         cmake --build /bench/build/hermes
-        # The flags a ScreenKit package is compiled with (packages/@screenkit/cli/src/hermesc.js).
+        # The flags a ScreenKit package is compiled with (packages/cli/src/hermesc.js).
         for f in workload bulk; do
             /bench/build/hermes-jit/bin/hermesc -emit-binary -O -Xes6-block-scoping -w \
                 -out /bench/build/js/$f.hbc /bench/build/js/$f.js

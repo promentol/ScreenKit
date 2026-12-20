@@ -182,6 +182,52 @@
   // -------------------------------------------------------------------------
 
   var NONE = 0, CAPTURING_PHASE = 1, AT_TARGET = 2, BUBBLING_PHASE = 3;
+  // The rest of the Console API over the native log/warn/error
+  // (core/src/bindings/Console.cpp installs those). A bundle calling one of
+  // these -- @pixi/sound asserts on every add() -- would otherwise throw.
+  (function () {
+    var c = global.console;
+    if (!c) return;
+    var counts = Object.create(null), timers = Object.create(null), depth = 0;
+    function indent(args) {
+      var list = Array.prototype.slice.call(args);
+      if (depth > 0) list.unshift(new Array(depth + 1).join('  ').slice(1));
+      return list;
+    }
+    function add(name, fn) { if (typeof c[name] !== 'function') c[name] = fn; }
+    add('assert', function (condition) {
+      if (condition) return;
+      var rest = Array.prototype.slice.call(arguments, 1);
+      c.error.apply(c, ['Assertion failed' + (rest.length ? ':' : '')].concat(rest));
+    });
+    add('count', function (label) {
+      label = label === undefined ? 'default' : String(label);
+      counts[label] = (counts[label] || 0) + 1;
+      c.log(label + ': ' + counts[label]);
+    });
+    add('countReset', function (label) { delete counts[label === undefined ? 'default' : String(label)]; });
+    add('time', function (label) { timers[label === undefined ? 'default' : String(label)] = global.performance.now(); });
+    function elapsed(label) {
+      label = label === undefined ? 'default' : String(label);
+      return timers[label] === undefined ? null : label + ': ' + (global.performance.now() - timers[label]).toFixed(3) + ' ms';
+    }
+    add('timeLog', function (label) {
+      var line = elapsed(label);
+      if (line !== null) c.log.apply(c, [line].concat(Array.prototype.slice.call(arguments, 1)));
+    });
+    add('timeEnd', function (label) {
+      var line = elapsed(label);
+      if (line !== null) c.log(line);
+      delete timers[label === undefined ? 'default' : String(label)];
+    });
+    add('group', function () { if (arguments.length) c.log.apply(c, indent(arguments)); depth++; });
+    add('groupCollapsed', function () { if (arguments.length) c.log.apply(c, indent(arguments)); depth++; });
+    add('groupEnd', function () { if (depth > 0) depth--; });
+    add('table', function (data) { c.log(data); });
+    add('dirxml', function () { c.log.apply(c, arguments); });
+    add('clear', function () {});
+  })();
+
   var listenerTable = new WeakMap();
 
   function domError(message, name) {
@@ -1967,6 +2013,13 @@
   inherit(Document, Node);
   define(Document.prototype, parentNodeMembers('Document'));
   defineEventHandlers(Document.prototype, GLOBAL_EVENT_HANDLERS.concat(['readystatechange', 'visibilitychange']));
+  // Page Visibility: 'visible' while the context runs, 'hidden' while it is
+  // `Paused` (set by __screenkitLifecycle, below).
+  var pageVisibility = 'visible';
+  define(Document.prototype, {
+    visibilityState: { get: function () { return pageVisibility; } },
+    hidden: { get: function () { return pageVisibility !== 'visible'; } }
+  });
 
   // -------------------------------------------------------------------------
   // WebGL1 extensions
@@ -3464,8 +3517,26 @@
   // oldURL / newURL, and setting the hash it already has fires nothing. Every
   // other part of the address is empty rather than invented, and a navigation
   // that would leave the document is ignored with a warning.
-  var LOCATION_BASE = 'screenkit:/';
+  //
+  // In development (`screenkit dev`, runtime/dev/include/screenkit/dev/DevSession.h) the
+  // document is the dev server's: its URL is the address, so `fetch('/x')`,
+  // `new URL(src, location.href)` and every relative asset reach the server
+  // that is serving the app, exactly as in a browser tab on it.
+  var DEV_SERVER = devServerBase(global.__screenkit && global.__screenkit.dev);
+  var LOCATION_BASE = DEV_SERVER ? DEV_SERVER.href : 'screenkit:/';
   var fragment = null; // null: no '#' at all; '': a bare '#'
+
+  // The dev server's base as location parts, or null outside development.
+  function devServerBase(dev) {
+    if (!dev || typeof dev.serverUrl !== 'string') return null;
+    var m = /^(https?:)\/\/([^\/?#:]+)(?::(\d+))?(\/[^?#]*)?/i.exec(dev.serverUrl);
+    if (!m) throw new Error('ScreenKit: the dev server URL is not http(s): ' + dev.serverUrl);
+    var protocol = m[1].toLowerCase(), hostname = m[2], port = m[3] || '';
+    var pathname = (m[4] || '/').replace(/[^\/]*$/, '');
+    var host = hostname + (port ? ':' + port : '');
+    return { protocol: protocol, hostname: hostname, port: port, host: host, pathname: pathname,
+             origin: protocol + '//' + host, href: protocol + '//' + host + pathname };
+  }
 
   // The URL fragment percent-encode set: C0 controls, space, ", <, >, `.
   function encodeFragment(value) {
@@ -3500,12 +3571,15 @@
   }
 
   var LOCATION = {
-    protocol: 'screenkit:', host: '', hostname: '', port: '',
-    pathname: '/', search: '', origin: 'screenkit://',
+    protocol: DEV_SERVER ? DEV_SERVER.protocol : 'screenkit:',
+    host: DEV_SERVER ? DEV_SERVER.host : '', hostname: DEV_SERVER ? DEV_SERVER.hostname : '',
+    port: DEV_SERVER ? DEV_SERVER.port : '', pathname: DEV_SERVER ? DEV_SERVER.pathname : '/', search: '',
+    origin: DEV_SERVER ? DEV_SERVER.origin : 'screenkit://',
     toString: function () { return currentHref(); },
     assign: function (url) { navigate(url, 'assign'); },
     replace: function (url) { navigate(url, 'replace'); },
-    reload: function () {}
+    // In development a reload is the host's: a fresh runtime in the same window.
+    reload: function () { if (DEV_SERVER) global.__screenkit.dev.restart(); }
   };
   Object.defineProperty(LOCATION, 'href', {
     enumerable: true,
@@ -4204,6 +4278,10 @@
     // atlas PNG; unrecognised, it reached the reader verbatim, 404'd, failed the
     // font, and stalled rendering with a black screen and no error but the font's.
     if (/^screenkit:/i.test(href)) href = href.replace(/^screenkit:\/*/i, '/');
+    // In development there is no package: every asset is the dev server's, so a
+    // relative or root-relative URL is resolved against the document -- the
+    // server -- and fetched, as a browser tab on that server would.
+    if (DEV_SERVER) return { network: new global.URL(href, currentHref()).href };
     var bare = href.split(/[?#]/)[0];
     // A leading slash is *site-root*-relative on the web, and the asset root is
     // the site root here. Passing `/fonts/x` through unchanged made it a
@@ -7125,7 +7203,9 @@
     }
     if (isNetworkUrl(url)) return { url: url };
     if (/^screenkit:/i.test(url)) {
-      var path = url.replace(/^screenkit:\/*/i, '/').split(/[?#]/)[0];
+      // Relative to the package root, as readFile takes it: a leading '/' would
+      // be read natively as a path on the filesystem.
+      var path = url.replace(/^screenkit:\/*/i, '').split(/[?#]/)[0];
       return { url: url, asset: decodeURI(path) };
     }
     return { url: url, unsupported: url.split(':')[0] + ': URLs do not play in this runtime -- there is no ' +
@@ -7142,6 +7222,11 @@
     if (/\.mpd$/.test(path)) return 'application/dash+xml';
     if (/\.(mp4|m4v|m4a|mov)$/.test(path)) return 'video/mp4';
     if (/\.webm$/.test(path)) return 'video/webm';
+    if (/\.mp3$/.test(path)) return 'audio/mpeg';
+    if (/\.wav$/.test(path)) return 'audio/wav';
+    if (/\.(ogg|oga)$/.test(path)) return 'audio/ogg';
+    if (/\.aac$/.test(path)) return 'audio/aac';
+    if (/\.flac$/.test(path)) return 'audio/flac';
     return '';
   }
   var HLS_TYPES = table({ 'application/x-mpegurl': 1, 'application/vnd.apple.mpegurl': 1, 'audio/mpegurl': 1,
@@ -7153,15 +7238,13 @@
     var caps = mediaCaps();
     var mimeType = String(source.mimeType || guessMimeType(source.url)).toLowerCase();
     var refusal = null;
-    if (state.audio) {
-      announce('media-audio', 'ScreenKit: <audio> plays nothing in this runtime -- audio plays through a <video> ' +
-                              'element or Web Audio is absent (runtime/js/README.md, "Video").');
-      refusal = { kind: 'unavailable', message: '<audio> does not play in this runtime' };
-    } else if (source.unsupported) {
+    // <audio> plays through the same platform player as <video>, with no plane;
+    // so it needs a player, but not the video output.
+    if (source.unsupported) {
       refusal = { kind: 'media', message: source.unsupported };
     } else if (api === null || !caps.available) {
       refusal = { kind: 'unavailable', message: caps.videoOutputProblem || 'this platform has no media player' };
-    } else if (!caps.videoOutput) {
+    } else if (!caps.videoOutput && !state.audio) {
       refusal = { kind: 'video-output', message: caps.videoOutputProblem };
     } else if (DASH_TYPES[mimeType] === 1 && !caps.dash) {
       refusal = { kind: 'manifest', message: 'DASH does not play on this platform (' + caps.platform + '): its ' +
@@ -7201,7 +7284,9 @@
     state.serial = api.load(state.id, options);
     state.nativeState = 'loading';
     if (state.volume !== 1) api.setVolume(state.id, state.volume);
-    if (state.muted) api.setMuted(state.id, true);
+    // An element routed into Web Audio keeps its player for time and events,
+    // muted: the graph plays its sound ("Audio", MediaElementAudioSourceNode).
+    if (state.muted || state.captured) api.setMuted(state.id, true);
     if (state.playbackRate !== 1) api.setRate(state.id, state.playbackRate);
     state.plane = null;
     updatePlane(state);
@@ -7933,14 +8018,13 @@
     return false;
   }
   function canPlay(state, type) {
-    if (state.audio) return '';
     var m = /^\s*([^;\s]+)\s*(;.*)?$/.exec(String(type));
     if (!m) return '';
     var mime = m[1].toLowerCase(), params = m[2] || '';
     var caps = mediaCaps();
     // No video output -- Linux without Wayland -- means every load is refused,
     // so nothing here is playable, whatever the codecs say.
-    if (!caps.available || !caps.videoOutput) return '';
+    if (!caps.available || (!caps.videoOutput && !state.audio)) return '';
     var playable = HLS_TYPES[mime] === 1 ? caps.hls : DASH_TYPES[mime] === 1 ? caps.dash
                  : caps.containers.indexOf(mime) >= 0;
     if (!playable) return '';
@@ -8088,7 +8172,7 @@
         state.volume = volume;
         queueMediaEvent(state, 'volumechange');
         var api = mediaApi();
-        if (api !== null && state.id !== null) api.setVolume(state.id, volume);
+        if (api !== null && state.id !== null && !state.captured) api.setVolume(state.id, volume);
       }
     },
     muted: {
@@ -8099,7 +8183,7 @@
         state.muted = muted;
         queueMediaEvent(state, 'volumechange');
         var api = mediaApi();
-        if (api !== null && state.id !== null) api.setMuted(state.id, muted);
+        if (api !== null && state.id !== null && !state.captured) api.setMuted(state.id, muted);
       }
     },
     defaultMuted: booleanAttribute('muted'),
@@ -8160,6 +8244,21 @@
   function HTMLAudioElement() { throw new TypeError("Failed to construct 'HTMLAudioElement': Illegal constructor"); }
   inherit(HTMLAudioElement, HTMLMediaElement);
   global.HTMLAudioElement = HTMLAudioElement;
+  // The named constructor: `new Audio(src)` is an <audio> with preload auto.
+  function Audio(src) {
+    if (!(this instanceof Audio)) throw new TypeError("Failed to construct 'Audio': Please use the 'new' operator.");
+    var element = global.document.createElement('audio');
+    element.preload = 'auto';
+    if (src !== undefined) element.src = src;
+    return element;
+  }
+  Audio.prototype = HTMLAudioElement.prototype;
+  global.Audio = Audio;
+  function mediaStateOf(element) { return mediaState(element); }
+  function muteNativePlayer(state) {
+    var api = mediaApi();
+    if (api !== null && state.id !== null) api.setMuted(state.id, true);
+  }
 
   function HTMLImageElement() {
     throw new TypeError('Illegal constructor: use new Image() or document.createElement("img")');
@@ -8413,7 +8512,17 @@
   // page hears about a pause while it can still run (Architecture.md 5.1).
   // `suspend` and `memorywarning` belong to the deferred fourth state and are
   // deliberately absent.
+  // Page Visibility follows the lifecycle: a `Paused` context is `hidden`, a
+  // running one `visible` (Architecture.md 5.1). Game loops such as KAPLAY's
+  // skip every frame unless `document.visibilityState` is 'visible'.
   global.__screenkitLifecycle = function (type) {
+    var visibility = type === 'pause' ? 'hidden' : type === 'resume' ? 'visible' : pageVisibility;
+    if (visibility !== pageVisibility) {
+      pageVisibility = visibility;
+      var change = new Event('visibilitychange', { bubbles: true });
+      change.isTrusted = true;
+      dispatchNow(documentNode, change);
+    }
     var event = new Event(type);
     event.isTrusted = true;
     dispatchNow(global, event);
@@ -9258,6 +9367,1664 @@
     return dispatcher(documentNode.activeElement || documentNode, event);
   };
 
+
+  // -------------------------------------------------------------------------
+  // Audio: Web Audio over __screenkit.audio
+  //
+  // The object model, its validation and the analyser's math are here; the
+  // graph is native (core/src/audio/): rendered in 128-frame quanta, pulled from
+  // the destination, each node by the spec's processing model, AudioParam
+  // automation sample-accurate. Every method here forwards a command the graph
+  // applies at its next quantum boundary, and mirrors just enough state to
+  // answer getters (an AudioParam's value, a node's connections) without a
+  // round trip.
+  //
+  // A context starts `running`: a TV has no user gesture to wait for. Without
+  // an audio device an AudioContext still runs, silently, on performance.now()'s
+  // clock, and its sources still end on time, so a game never stalls on sound.
+  //
+  // Deliberately absent: AudioWorklet, ScriptProcessorNode (script-run audio
+  // needs a JavaScript runtime on the audio thread), MediaStream sources and
+  // destinations, and webkitAudioContext (deferred-work.md). HRTF panning
+  // renders as equal-power.
+  // -------------------------------------------------------------------------
+
+  var audioIo = io && io.audio ? io.audio : null;
+  var audioContextStates = new WeakMap();
+  var audioNodeStates = new WeakMap();
+  var audioParamStates = new WeakMap();
+  var audioBufferStates = new WeakMap();
+  var periodicWaveStates = new WeakMap();
+  var audioListenerStates = new WeakMap();
+  var audioDecodes = Object.create(null);    // serial -> {resolve, fail, success}
+  var audioSources = Object.create(null);    // 'ctx:node' -> a started source, until `ended`
+  var audioElements = Object.create(null);   // 'ctx:node' -> a captured media element's state
+  var audioOffline = Object.create(null);    // ctx -> an OfflineAudioContext
+  var audioSilenceWarned = false;
+  var silentNodeIds = 1000000;
+  var AUDIO_RT_RATE = 48000;
+  var FLT_MAX = 3.4028234663852886e38;
+  var COUNT_MODES = { 'max': 0, 'clamped-max': 1, 'explicit': 2 };
+  var INTERPRETATIONS = { 'speakers': 0, 'discrete': 1 };
+
+  function audioState(map, object, name) {
+    var state = map.get(object);
+    if (state === undefined) throw new TypeError('Illegal invocation: the receiver is not a ' + name);
+    return state;
+  }
+  function illegal(name) {
+    return function () { throw new TypeError("Failed to construct '" + name + "': Illegal constructor"); };
+  }
+  function audioEvent(type, init) {
+    var event = new Event(type, init);
+    event.isTrusted = true;
+    return event;
+  }
+
+  // ---- AudioBuffer ----
+
+  function AudioBuffer(options) {
+    if (!(this instanceof AudioBuffer)) {
+      throw new TypeError("Failed to construct 'AudioBuffer': Please use the 'new' operator.");
+    }
+    if (options === null || typeof options !== 'object') {
+      throw new TypeError("Failed to construct 'AudioBuffer': 1 argument required, but only 0 present.");
+    }
+    var channels = options.numberOfChannels === undefined ? 1 : options.numberOfChannels >>> 0;
+    var length = options.length >>> 0;
+    var rate = +options.sampleRate;
+    if (channels < 1 || channels > 32) {
+      throw domError("Failed to construct 'AudioBuffer': numberOfChannels must be between 1 and 32.",
+                     'NotSupportedError');
+    }
+    if (length < 1) throw domError("Failed to construct 'AudioBuffer': length must be at least 1.", 'NotSupportedError');
+    if (!(rate >= 3000 && rate <= 768000)) {
+      throw domError("Failed to construct 'AudioBuffer': sampleRate " + options.sampleRate +
+                     ' is outside the range [3000, 768000].', 'NotSupportedError');
+    }
+    var data = [];
+    for (var c = 0; c < channels; c++) data.push(new Float32Array(length));
+    audioBufferStates.set(this, { sampleRate: rate, length: length, channels: data, pcm: null, decoded: false });
+  }
+  function bufferOf(value) { return audioState(audioBufferStates, value, 'AudioBuffer'); }
+  function wrapPcm(payload) {
+    var buffer = Object.create(AudioBuffer.prototype);
+    audioBufferStates.set(buffer, {
+      sampleRate: payload.sampleRate, length: payload.length,
+      channels: payload.channels.map(function (b) { return new Float32Array(b); }),
+      pcm: payload.pcm, decoded: true
+    });
+    return buffer;
+  }
+  define(AudioBuffer.prototype, {
+    sampleRate: { get: function () { return bufferOf(this).sampleRate; } },
+    length: { get: function () { return bufferOf(this).length; } },
+    duration: { get: function () { var s = bufferOf(this); return s.length / s.sampleRate; } },
+    numberOfChannels: { get: function () { return bufferOf(this).channels.length; } },
+    getChannelData: function (channel) {
+      var s = bufferOf(this);
+      channel = channel >>> 0;
+      if (channel >= s.channels.length) {
+        throw domError("Failed to execute 'getChannelData' on 'AudioBuffer': channel index (" + channel +
+                       ') exceeds number of channels (' + s.channels.length + ').', 'IndexSizeError');
+      }
+      // The caller may write into it: a buffer made here is sent again when a
+      // node next takes it. A decoded buffer's arrays are the native samples.
+      if (!s.decoded) s.pcm = null;
+      return s.channels[channel];
+    },
+    copyFromChannel: function (destination, channel, start) {
+      var data = this.getChannelData(channel);
+      start = start >>> 0;
+      var n = Math.max(0, Math.min(destination.length, data.length - start));
+      for (var i = 0; i < n; i++) destination[i] = data[start + i];
+    },
+    copyToChannel: function (source, channel, start) {
+      var data = this.getChannelData(channel);
+      start = start >>> 0;
+      var n = Math.max(0, Math.min(source.length, data.length - start));
+      for (var i = 0; i < n; i++) data[start + i] = source[i];
+    }
+  });
+  function pcmOf(buffer) {
+    var s = bufferOf(buffer);
+    if (s.pcm === null && audioIo !== null) {
+      s.pcm = audioIo.createBuffer(s.channels.map(function (c) { return c.buffer; }), s.sampleRate);
+    }
+    return s.pcm;
+  }
+
+  // ---- PeriodicWave ----
+
+  function PeriodicWave(context, options) {
+    if (!(this instanceof PeriodicWave)) {
+      throw new TypeError("Failed to construct 'PeriodicWave': Please use the 'new' operator.");
+    }
+    contextOf(context);
+    options = options || {};
+    var real = options.real, imag = options.imag;
+    if (real === undefined && imag === undefined) { real = [0, 0]; imag = [0, 1]; }
+    if (real === undefined) real = new Float32Array(imag.length);
+    if (imag === undefined) imag = new Float32Array(real.length);
+    if (real.length !== imag.length || real.length < 2) {
+      throw domError("Failed to construct 'PeriodicWave': real and imag must have the same length, at least 2.",
+                     'IndexSizeError');
+    }
+    periodicWaveStates.set(this, { real: Array.from(real), imag: Array.from(imag),
+                                   normalize: !options.disableNormalization });
+  }
+
+  // ---- AudioParam ----
+
+  function AudioParam() { throw new TypeError("Failed to construct 'AudioParam': Illegal constructor"); }
+  function newParam(owner, nativeId, name, value, min, max, rate, fixedRate) {
+    var param = Object.create(AudioParam.prototype);
+    audioParamStates.set(param, {
+      owner: owner, nativeId: nativeId, name: name, value: value, defaultValue: value, min: min, max: max,
+      rate: rate, fixedRate: !!fixedRate, events: []
+    });
+    return param;
+  }
+  function paramOf(value) { return audioState(audioParamStates, value, 'AudioParam'); }
+  function clampParam(p, v) { return Math.min(p.max, Math.max(p.min, v)); }
+  function paramContextState(p) { return audioContextStates.get(p.owner); }
+  function paramNative(p, op, value, time, extra, curve) {
+    var c = paramContextState(p);
+    if (c.id !== 0) audioIo.param(c.id, p.nativeId, p.name, op, value, time, extra || 0, curve);
+  }
+
+  // The automation timeline's value at `t`, mirroring Param::valueAt
+  // (core/src/audio/Graph.cpp), so `value` answers without asking native.
+  function paramValueAt(p, t) {
+    var prevT = 0, prevV = p.value, target = null;
+    for (var i = 0; i < p.events.length; i++) {
+      var e = p.events[i];
+      if (target !== null) {
+        var end = Math.min(t, e.time);
+        prevV = target.value + (prevV - target.value) * Math.exp(-(end - target.time) / target.timeConstant);
+        prevT = end;
+        target = null;
+        if (e.time > t && e.type !== 'linear' && e.type !== 'exponential') return clampParam(p, prevV);
+      }
+      if (e.time > t) {
+        if (e.type === 'linear') {
+          return clampParam(p, e.time <= prevT ? e.value : prevV + (e.value - prevV) * (t - prevT) / (e.time - prevT));
+        }
+        if (e.type === 'exponential') {
+          if (e.time <= prevT || prevV * e.value <= 0) return clampParam(p, prevV);
+          return clampParam(p, prevV * Math.pow(e.value / prevV, (t - prevT) / (e.time - prevT)));
+        }
+        return clampParam(p, prevV);
+      }
+      if (e.type === 'target') { target = e; prevT = e.time; continue; }
+      if (e.type === 'curve') {
+        if (t < e.time + e.duration) {
+          var n = e.curve.length, pos = (t - e.time) / e.duration * (n - 1), k = Math.floor(pos);
+          return clampParam(p, k + 1 >= n ? e.curve[n - 1] : e.curve[k] + (e.curve[k + 1] - e.curve[k]) * (pos - k));
+        }
+        prevV = e.curve[e.curve.length - 1];
+        prevT = e.time + e.duration;
+        continue;
+      }
+      prevV = e.value;
+      prevT = e.time;
+    }
+    if (target !== null) {
+      prevV = target.value + (prevV - target.value) * Math.exp(-(t - target.time) / target.timeConstant);
+    }
+    return clampParam(p, prevV);
+  }
+  function paramNow(param) {
+    var p = audioParamStates.get(param);
+    if (p.events.length === 0) return clampParam(p, p.value);
+    return paramValueAt(p, contextTime(p.owner));
+  }
+  function schedule(param, event, op, extra, curve) {
+    var p = paramOf(param);
+    if (!isFinite(event.time) || event.time < 0) {
+      throw new RangeError('The time must be a finite, non-negative number.');
+    }
+    if (!isFinite(event.value)) throw new TypeError('The provided value is non-finite.');
+    var i = p.events.length;
+    while (i > 0 && p.events[i - 1].time > event.time) i--;
+    p.events.splice(i, 0, event);
+    paramNative(p, op, event.value, event.time, extra, curve);
+    return param;
+  }
+  define(AudioParam.prototype, {
+    value: {
+      get: function () { return paramNow(this); },
+      set: function (v) {
+        var p = paramOf(this);
+        v = +v;
+        if (!isFinite(v)) throw new TypeError("Failed to set the 'value' property on 'AudioParam': The provided float value is non-finite.");
+        // The spec's setter: setValueAtTime(value, currentTime).
+        var now = contextTime(p.owner);
+        p.value = v;
+        p.events = p.events.filter(function (e) { return e.time > now; });
+        paramNative(p, 'cancel', 0, 0);
+        paramNative(p, 'set', v, 0);
+        p.events.forEach(function (e) { replayEvent(p, e); });
+      }
+    },
+    defaultValue: { get: function () { return paramOf(this).defaultValue; } },
+    minValue: { get: function () { return paramOf(this).min; } },
+    maxValue: { get: function () { return paramOf(this).max; } },
+    automationRate: {
+      get: function () { return paramOf(this).rate; },
+      set: function (rate) {
+        var p = paramOf(this);
+        if (rate !== 'a-rate' && rate !== 'k-rate') return;
+        if (p.fixedRate && rate !== p.rate) {
+          throw domError("Failed to set the 'automationRate' property on 'AudioParam': this parameter's rate cannot be changed.", 'InvalidStateError');
+        }
+        p.rate = rate;
+        paramNative(p, 'rate', rate === 'a-rate' ? 1 : 0, 0);
+      }
+    },
+    setValueAtTime: function (value, time) {
+      return schedule(this, { type: 'set', value: +value, time: +time }, 'set');
+    },
+    linearRampToValueAtTime: function (value, time) {
+      return schedule(this, { type: 'linear', value: +value, time: +time }, 'linear');
+    },
+    exponentialRampToValueAtTime: function (value, time) {
+      if (+value === 0) throw new RangeError('The float target value provided (0) should not be in the range (-1.40130e-45, 1.40130e-45).');
+      return schedule(this, { type: 'exponential', value: +value, time: +time }, 'exponential');
+    },
+    setTargetAtTime: function (target, time, timeConstant) {
+      if (!(+timeConstant >= 0)) throw new RangeError('The timeConstant must be non-negative.');
+      return schedule(this, { type: 'target', value: +target, time: +time, timeConstant: +timeConstant },
+                      'target', +timeConstant);
+    },
+    setValueCurveAtTime: function (values, time, duration) {
+      var curve = Array.prototype.slice.call(values).map(Number);
+      if (curve.length < 2) throw domError('The curve must have at least two values.', 'InvalidStateError');
+      if (!(+duration > 0)) throw new RangeError('The duration must be positive.');
+      return schedule(this, { type: 'curve', value: curve[curve.length - 1], time: +time, duration: +duration,
+                              curve: curve }, 'curve', +duration, new Float32Array(curve));
+    },
+    cancelScheduledValues: function (time) {
+      var p = paramOf(this);
+      if (!(+time >= 0)) throw new RangeError('The time must be non-negative.');
+      p.events = p.events.filter(function (e) { return e.time < time; });
+      paramNative(p, 'cancel', 0, +time);
+      return this;
+    },
+    cancelAndHoldAtTime: function (time) {
+      var p = paramOf(this);
+      if (!(+time >= 0)) throw new RangeError('The time must be non-negative.');
+      var held = paramValueAt(p, +time);
+      p.events = p.events.filter(function (e) { return e.time < time; });
+      p.events.push({ type: 'set', value: held, time: +time });
+      paramNative(p, 'hold', 0, +time);
+      return this;
+    }
+  });
+  function replayEvent(p, e) {
+    paramNative(p, e.type === 'set' ? 'set' : e.type, e.value, e.time,
+                e.type === 'target' ? e.timeConstant : e.type === 'curve' ? e.duration : 0,
+                e.type === 'curve' ? new Float32Array(e.curve) : undefined);
+  }
+  global.AudioParam = AudioParam;
+
+  // ---- AudioNode ----
+
+  function AudioNode() { throw new TypeError("Failed to construct 'AudioNode': Illegal constructor"); }
+  inherit(AudioNode, EventTarget);
+  function nodeState(value) { return audioState(audioNodeStates, value, 'AudioNode'); }
+
+  // The AudioNodeOptions every node takes, checked, then the defaults.
+  function channelOptions(options, defaults) {
+    var out = { channelCount: defaults[0], channelCountMode: defaults[1], channelInterpretation: defaults[2] };
+    if (options && options.channelCount !== undefined) out.channelCount = options.channelCount >>> 0;
+    if (options && options.channelCountMode !== undefined) out.channelCountMode = String(options.channelCountMode);
+    if (options && options.channelInterpretation !== undefined) {
+      out.channelInterpretation = String(options.channelInterpretation);
+    }
+    if (out.channelCount < 1 || out.channelCount > 32) {
+      throw domError('The channelCount ' + out.channelCount + ' is outside the range [1, 32].', 'NotSupportedError');
+    }
+    if (!(out.channelCountMode in COUNT_MODES)) throw new TypeError('Invalid channelCountMode.');
+    if (!(out.channelInterpretation in INTERPRETATIONS)) throw new TypeError('Invalid channelInterpretation.');
+    return out;
+  }
+
+  // Make a node: its JS object, its native twin, and its params.
+  //   spec: {type, inputs, outputs, channel: [count, mode, interpretation],
+  //          params: [[name, default, min, max, rate, fixedRate]], numbers: {...}}
+  function createNode(context, proto, spec, options) {
+    var c = contextOf(context);
+    options = options || {};
+    var ch = channelOptions(options, spec.channel || [2, 'max', 'speakers']);
+    var numbers = spec.numbers || {};
+    numbers.channelCount = ch.channelCount;
+    numbers.channelCountMode = COUNT_MODES[ch.channelCountMode];
+    numbers.channelInterpretation = INTERPRETATIONS[ch.channelInterpretation];
+    (spec.params || []).forEach(function (p) {
+      if (options[p[0]] !== undefined) numbers[p[0]] = +options[p[0]];
+    });
+    var node = Object.create(proto);
+    var handle = null, id;
+    if (c.id !== 0) {
+      handle = audioIo.createNode(c.id, spec.type, numbers);
+      id = handle.id;
+    } else {
+      id = silentNodeIds++;
+    }
+    var s = {
+      context: context, c: c, type: spec.type, id: id, handle: handle,
+      inputs: spec.inputs, outputs: spec.outputs, channelCount: ch.channelCount,
+      channelCountMode: ch.channelCountMode, channelInterpretation: ch.channelInterpretation,
+      connections: [], params: {}
+    };
+    audioNodeStates.set(node, s);
+    (spec.params || []).forEach(function (p) {
+      var value = options[p[0]] !== undefined ? +options[p[0]] : p[1];
+      s.params[p[0]] = newParam(context, id, p[0], value, p[2], p[3], p[4] || 'a-rate', p[5]);
+    });
+    return node;
+  }
+  function nodeNative(s) { return s.c.id !== 0 ? audioIo : null; }
+  function setNative(s, name, value) {
+    if (s.c.id !== 0) audioIo.set(s.c.id, s.id, name, value);
+  }
+
+  define(AudioNode.prototype, {
+    context: { get: function () { return nodeState(this).context; } },
+    numberOfInputs: { get: function () { return nodeState(this).inputs; } },
+    numberOfOutputs: { get: function () { return nodeState(this).outputs; } },
+    channelCount: {
+      get: function () { return nodeState(this).channelCount; },
+      set: function (v) {
+        var s = nodeState(this);
+        v = v >>> 0;
+        if (v < 1 || v > 32) throw domError('The channelCount ' + v + ' is outside the range [1, 32].', 'NotSupportedError');
+        if (s.fixedChannelCount !== undefined && v !== s.fixedChannelCount) {
+          throw domError("Failed to set the 'channelCount' property: this node's channel count cannot be changed.",
+                         s.type === 'stereoPanner' || s.type === 'panner' || s.type === 'convolver' ||
+                         s.type === 'compressor' ? 'NotSupportedError' : 'InvalidStateError');
+        }
+        s.channelCount = v;
+        setNative(s, 'channelCount', v);
+      }
+    },
+    channelCountMode: {
+      get: function () { return nodeState(this).channelCountMode; },
+      set: function (v) {
+        var s = nodeState(this);
+        if (!(v in COUNT_MODES)) return;
+        if (s.fixedMode !== undefined && v !== s.fixedMode) {
+          throw domError("Failed to set the 'channelCountMode' property: this node's mode cannot be changed.",
+                         'InvalidStateError');
+        }
+        s.channelCountMode = v;
+        setNative(s, 'channelCountMode', COUNT_MODES[v]);
+      }
+    },
+    channelInterpretation: {
+      get: function () { return nodeState(this).channelInterpretation; },
+      set: function (v) {
+        var s = nodeState(this);
+        if (!(v in INTERPRETATIONS)) return;
+        s.channelInterpretation = v;
+        setNative(s, 'channelInterpretation', INTERPRETATIONS[v]);
+      }
+    },
+    connect: function (destination, output, input) {
+      var s = nodeState(this);
+      output = output === undefined ? 0 : output >>> 0;
+      if (output >= s.outputs) {
+        throw domError("Failed to execute 'connect' on 'AudioNode': output index (" + output + ') exceeds number of outputs (' + s.outputs + ').', 'IndexSizeError');
+      }
+      var p = audioParamStates.get(destination);
+      if (p !== undefined) {
+        if (p.owner !== s.context) {
+          throw domError("Failed to execute 'connect' on 'AudioNode': cannot connect to an AudioParam belonging to a different audio context.", 'InvalidAccessError');
+        }
+        if (!s.connections.some(function (k) { return k.param === destination && k.output === output; })) {
+          s.connections.push({ param: destination, output: output });
+          if (s.c.id !== 0) audioIo.connectParam(s.c.id, s.id, output, p.nativeId, p.name);
+        }
+        return undefined;
+      }
+      var d = audioNodeStates.get(destination);
+      if (d === undefined) {
+        throw new TypeError("Failed to execute 'connect' on 'AudioNode': parameter 1 is not of type 'AudioNode'.");
+      }
+      if (d.context !== s.context) {
+        throw domError("Failed to execute 'connect' on 'AudioNode': cannot connect to an AudioNode belonging to a different audio context.", 'InvalidAccessError');
+      }
+      input = input === undefined ? 0 : input >>> 0;
+      if (input >= d.inputs) {
+        throw domError("Failed to execute 'connect' on 'AudioNode': input index (" + input + ') exceeds number of inputs (' + d.inputs + ').', 'IndexSizeError');
+      }
+      if (!s.connections.some(function (k) { return k.node === destination && k.output === output && k.input === input; })) {
+        s.connections.push({ node: destination, output: output, input: input });
+        if (s.c.id !== 0) audioIo.connect(s.c.id, s.id, output, d.id, input);
+      }
+      return destination;
+    },
+    disconnect: function (destination, output, input) {
+      var s = nodeState(this);
+      var nat = nodeNative(s);
+      if (destination === undefined || typeof destination === 'number') {
+        if (typeof destination === 'number') {
+          var o = destination >>> 0;
+          if (o >= s.outputs) throw domError("Failed to execute 'disconnect' on 'AudioNode': output index out of range.", 'IndexSizeError');
+          s.connections = s.connections.filter(function (k) { return k.output !== o; });
+          if (nat) audioIo.disconnect(s.c.id, s.id, o, 0, -1);
+        } else {
+          s.connections = [];
+          if (nat) audioIo.disconnect(s.c.id, s.id, -1, 0, -1);
+        }
+        return;
+      }
+      var p = audioParamStates.get(destination);
+      var matches = s.connections.filter(function (k) {
+        return (p ? k.param === destination : k.node === destination) &&
+               (output === undefined || k.output === output) && (input === undefined || k.input === input);
+      });
+      if (matches.length === 0) {
+        throw domError("Failed to execute 'disconnect' on 'AudioNode': the given destination is not connected.", 'InvalidAccessError');
+      }
+      s.connections = s.connections.filter(function (k) { return matches.indexOf(k) === -1; });
+      if (!nat) return;
+      if (p) {
+        audioIo.disconnectParam(s.c.id, s.id, output === undefined ? -1 : output, p.nativeId, p.name);
+      } else {
+        audioIo.disconnect(s.c.id, s.id, output === undefined ? -1 : output, audioNodeStates.get(destination).id,
+                           input === undefined ? -1 : input);
+      }
+    }
+  });
+  global.AudioNode = AudioNode;
+
+  function requireContext(context, iface) {
+    if (!audioContextStates.has(context)) {
+      throw new TypeError("Failed to construct '" + iface + "': parameter 1 is not of type 'BaseAudioContext'.");
+    }
+  }
+  // An interface with the public constructor form `new XNode(context, options)`.
+  function nodeInterface(name, parent, make) {
+    var ctor = function (context, options) {
+      if (!(this instanceof ctor)) throw new TypeError("Failed to construct '" + name + "': Please use the 'new' operator.");
+      requireContext(context, name);
+      return make(context, options || {});
+    };
+    Object.defineProperty(ctor, 'name', { value: name });
+    inherit(ctor, parent);
+    global[name] = ctor;
+    return ctor;
+  }
+  function paramGetter(name) { return { get: function () { return nodeState(this).params[name]; } }; }
+
+  function AudioDestinationNode() { throw new TypeError("Failed to construct 'AudioDestinationNode': Illegal constructor"); }
+  inherit(AudioDestinationNode, AudioNode);
+  define(AudioDestinationNode.prototype, {
+    maxChannelCount: { get: function () { return nodeState(this).maxChannelCount; } }
+  });
+  global.AudioDestinationNode = AudioDestinationNode;
+  function makeDestination(context, c, channels) {
+    var node = Object.create(AudioDestinationNode.prototype);
+    audioNodeStates.set(node, {
+      context: context, c: c, type: 'destination', id: 1, handle: null, inputs: 1, outputs: 0,
+      channelCount: channels, channelCountMode: 'explicit', channelInterpretation: 'speakers',
+      connections: [], params: {}, maxChannelCount: c.offline ? channels : 2
+    });
+    return node;
+  }
+
+  // AudioListener: the context's ears, its params on native node 2.
+  function AudioListener() { throw new TypeError("Failed to construct 'AudioListener': Illegal constructor"); }
+  var LISTENER_PARAMS = [['positionX', 0], ['positionY', 0], ['positionZ', 0], ['forwardX', 0], ['forwardY', 0],
+                         ['forwardZ', -1], ['upX', 0], ['upY', 1], ['upZ', 0]];
+  function makeListener(context) {
+    var listener = Object.create(AudioListener.prototype);
+    var params = {};
+    LISTENER_PARAMS.forEach(function (p) { params[p[0]] = newParam(context, 2, p[0], p[1], -FLT_MAX, FLT_MAX, 'a-rate'); });
+    audioListenerStates.set(listener, params);
+    return listener;
+  }
+  var listenerMembers = {
+    setPosition: function (x, y, z) {
+      var p = audioState(audioListenerStates, this, 'AudioListener');
+      p.positionX.value = x; p.positionY.value = y; p.positionZ.value = z;
+    },
+    setOrientation: function (x, y, z, ux, uy, uz) {
+      var p = audioState(audioListenerStates, this, 'AudioListener');
+      p.forwardX.value = x; p.forwardY.value = y; p.forwardZ.value = z;
+      p.upX.value = ux; p.upY.value = uy; p.upZ.value = uz;
+    }
+  };
+  LISTENER_PARAMS.forEach(function (p) {
+    listenerMembers[p[0]] = { get: function () { return audioState(audioListenerStates, this, 'AudioListener')[p[0]]; } };
+  });
+  define(AudioListener.prototype, listenerMembers);
+  global.AudioListener = AudioListener;
+
+  var GainNode = nodeInterface('GainNode', AudioNode, function (context, o) {
+    return createNode(context, GainNode.prototype,
+                      { type: 'gain', inputs: 1, outputs: 1, params: [['gain', 1, -FLT_MAX, FLT_MAX]] }, o);
+  });
+  define(GainNode.prototype, { gain: paramGetter('gain') });
+
+  var StereoPannerNode = nodeInterface('StereoPannerNode', AudioNode, function (context, o) {
+    var node = createNode(context, StereoPannerNode.prototype,
+                          { type: 'stereoPanner', inputs: 1, outputs: 1, channel: [2, 'clamped-max', 'speakers'],
+                            params: [['pan', 0, -1, 1]] }, o);
+    var s = nodeState(node);
+    if (s.channelCount > 2) throw domError('A StereoPannerNode has at most 2 channels.', 'NotSupportedError');
+    s.fixedMode = undefined;
+    return node;
+  });
+  define(StereoPannerNode.prototype, { pan: paramGetter('pan') });
+
+  var DelayNode = nodeInterface('DelayNode', AudioNode, function (context, o) {
+    var max = o.maxDelayTime === undefined ? 1 : +o.maxDelayTime;
+    if (!(max > 0 && max < 180)) {
+      throw domError('The maxDelayTime (' + max + ') must be between 0 and 180 seconds, exclusive.', 'NotSupportedError');
+    }
+    return createNode(context, DelayNode.prototype,
+                      { type: 'delay', inputs: 1, outputs: 1, numbers: { maxDelayTime: max },
+                        params: [['delayTime', 0, 0, max]] }, o);
+  });
+  define(DelayNode.prototype, { delayTime: paramGetter('delayTime') });
+
+  var BIQUAD_TYPES = ['lowpass', 'highpass', 'bandpass', 'lowshelf', 'highshelf', 'peaking', 'notch', 'allpass'];
+  var BiquadFilterNode = nodeInterface('BiquadFilterNode', AudioNode, function (context, o) {
+    var c = contextOf(context);
+    var node = createNode(context, BiquadFilterNode.prototype,
+                          { type: 'biquad', inputs: 1, outputs: 1,
+                            params: [['frequency', 350, 0, c.sampleRate / 2], ['detune', 0, -153600, 153600],
+                                     ['Q', 1, -FLT_MAX, FLT_MAX], ['gain', 0, -FLT_MAX, 1541]] }, o);
+    nodeState(node).filterType = 'lowpass';
+    if (o.type !== undefined) node.type = o.type;
+    return node;
+  });
+  // The spec's coefficients (the same as Nodes.cpp's Biquad), for getFrequencyResponse.
+  function biquadCoefficients(type, freq, detune, Q, G, sr) {
+    var f0 = Math.min(sr / 2, Math.max(0, freq * Math.pow(2, detune / 1200)));
+    var w0 = 2 * Math.PI * f0 / sr, A = Math.pow(10, G / 40), cw = Math.cos(w0), sw = Math.sin(w0);
+    var b0 = 1, b1 = 0, b2 = 0, a0 = 1, a1 = 0, a2 = 0, alpha;
+    if (type === 'lowpass' || type === 'highpass') {
+      alpha = sw / (2 * Math.pow(10, Q / 20));
+      if (type === 'lowpass') { b0 = (1 - cw) / 2; b1 = 1 - cw; b2 = (1 - cw) / 2; }
+      else { b0 = (1 + cw) / 2; b1 = -(1 + cw); b2 = (1 + cw) / 2; }
+      a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha;
+    } else if (type === 'lowshelf' || type === 'highshelf') {
+      alpha = sw / 2 * Math.SQRT2;
+      var s2 = 2 * Math.sqrt(A) * alpha;
+      if (type === 'lowshelf') {
+        b0 = A * ((A + 1) - (A - 1) * cw + s2); b1 = 2 * A * ((A - 1) - (A + 1) * cw);
+        b2 = A * ((A + 1) - (A - 1) * cw - s2); a0 = (A + 1) + (A - 1) * cw + s2;
+        a1 = -2 * ((A - 1) + (A + 1) * cw); a2 = (A + 1) + (A - 1) * cw - s2;
+      } else {
+        b0 = A * ((A + 1) + (A - 1) * cw + s2); b1 = -2 * A * ((A - 1) + (A + 1) * cw);
+        b2 = A * ((A + 1) + (A - 1) * cw - s2); a0 = (A + 1) - (A - 1) * cw + s2;
+        a1 = 2 * ((A - 1) - (A + 1) * cw); a2 = (A + 1) - (A - 1) * cw - s2;
+      }
+    } else {
+      alpha = sw / (2 * (Q === 0 ? 1e-4 : Q));
+      if (type === 'bandpass') { b0 = alpha; b2 = -alpha; }
+      else if (type === 'notch') { b0 = 1; b1 = -2 * cw; b2 = 1; }
+      else if (type === 'allpass') { b0 = 1 - alpha; b1 = -2 * cw; b2 = 1 + alpha; }
+      else { b0 = 1 + alpha * A; b1 = -2 * cw; b2 = 1 - alpha * A; }
+      if (type === 'peaking') { a0 = 1 + alpha / A; a1 = -2 * cw; a2 = 1 - alpha / A; }
+      else { a0 = 1 + alpha; a1 = -2 * cw; a2 = 1 - alpha; }
+    }
+    return { b: [b0 / a0, b1 / a0, b2 / a0], a: [1, a1 / a0, a2 / a0] };
+  }
+  // H(e^jw) for numerator b and denominator a, at each frequency in Hz.
+  function frequencyResponse(b, a, sr, frequencyHz, magResponse, phaseResponse) {
+    var n = Math.min(frequencyHz.length, magResponse.length, phaseResponse.length);
+    for (var i = 0; i < n; i++) {
+      var f = frequencyHz[i];
+      if (!(f >= 0 && f <= sr / 2)) { magResponse[i] = NaN; phaseResponse[i] = NaN; continue; }
+      var w = 2 * Math.PI * f / sr;
+      var nr = 0, ni = 0, dr = 0, di = 0, k;
+      for (k = 0; k < b.length; k++) { nr += b[k] * Math.cos(k * w); ni -= b[k] * Math.sin(k * w); }
+      for (k = 0; k < a.length; k++) { dr += a[k] * Math.cos(k * w); di -= a[k] * Math.sin(k * w); }
+      var den = dr * dr + di * di;
+      var hr = (nr * dr + ni * di) / den, hi = (ni * dr - nr * di) / den;
+      magResponse[i] = Math.sqrt(hr * hr + hi * hi);
+      phaseResponse[i] = Math.atan2(hi, hr);
+    }
+  }
+  define(BiquadFilterNode.prototype, {
+    type: {
+      get: function () { return nodeState(this).filterType; },
+      set: function (v) {
+        var s = nodeState(this);
+        if (BIQUAD_TYPES.indexOf(v) === -1) return;
+        s.filterType = v;
+        setNative(s, 'type', v);
+      }
+    },
+    frequency: paramGetter('frequency'), detune: paramGetter('detune'), Q: paramGetter('Q'), gain: paramGetter('gain'),
+    getFrequencyResponse: function (frequencyHz, magResponse, phaseResponse) {
+      var s = nodeState(this);
+      if (magResponse.length !== frequencyHz.length || phaseResponse.length !== frequencyHz.length) {
+        throw domError('The three arrays must have the same length.', 'InvalidAccessError');
+      }
+      var k = biquadCoefficients(s.filterType, paramNow(s.params.frequency), paramNow(s.params.detune),
+                                 paramNow(s.params.Q), paramNow(s.params.gain), s.c.sampleRate);
+      frequencyResponse(k.b, k.a, s.c.sampleRate, frequencyHz, magResponse, phaseResponse);
+    }
+  });
+
+  var IIRFilterNode = nodeInterface('IIRFilterNode', AudioNode, function (context, o) {
+    var ff = o.feedforward ? Array.from(o.feedforward).map(Number) : null;
+    var fb = o.feedback ? Array.from(o.feedback).map(Number) : null;
+    if (!ff || !fb) throw new TypeError("Failed to construct 'IIRFilterNode': feedforward and feedback are required.");
+    if (ff.length < 1 || ff.length > 20 || fb.length < 1 || fb.length > 20) {
+      throw domError('IIR coefficient arrays must have between 1 and 20 entries.', 'NotSupportedError');
+    }
+    if (ff.every(function (v) { return v === 0; })) throw domError('The feedforward coefficients cannot all be zero.', 'InvalidStateError');
+    if (fb[0] === 0) throw domError('The first feedback coefficient cannot be zero.', 'InvalidStateError');
+    var node = createNode(context, IIRFilterNode.prototype, { type: 'iir', inputs: 1, outputs: 1 }, o);
+    var s = nodeState(node);
+    s.feedforward = ff;
+    s.feedback = fb;
+    if (s.c.id !== 0) audioIo.coefficients(s.c.id, s.id, 'iir', ff, fb);
+    return node;
+  });
+  define(IIRFilterNode.prototype, {
+    getFrequencyResponse: function (frequencyHz, magResponse, phaseResponse) {
+      var s = nodeState(this);
+      var a0 = s.feedback[0];
+      frequencyResponse(s.feedforward.map(function (v) { return v / a0; }),
+                        s.feedback.map(function (v) { return v / a0; }),
+                        s.c.sampleRate, frequencyHz, magResponse, phaseResponse);
+    }
+  });
+
+  var WaveShaperNode = nodeInterface('WaveShaperNode', AudioNode, function (context, o) {
+    var node = createNode(context, WaveShaperNode.prototype, { type: 'waveShaper', inputs: 1, outputs: 1 }, o);
+    var s = nodeState(node);
+    s.curve = null;
+    s.oversample = 'none';
+    if (o.curve) node.curve = o.curve;
+    if (o.oversample) node.oversample = o.oversample;
+    return node;
+  });
+  define(WaveShaperNode.prototype, {
+    curve: {
+      get: function () { return nodeState(this).curve; },
+      set: function (v) {
+        var s = nodeState(this);
+        if (v !== null && v.length < 2) {
+          throw domError("Failed to set the 'curve' property on 'WaveShaperNode': the curve must have at least two values.", 'InvalidStateError');
+        }
+        s.curve = v === null ? null : new Float32Array(v);
+        setNative(s, 'curve', s.curve === null ? new Float32Array(0) : s.curve);
+      }
+    },
+    oversample: {
+      get: function () { return nodeState(this).oversample; },
+      set: function (v) {
+        var s = nodeState(this);
+        if (v !== 'none' && v !== '2x' && v !== '4x') return;
+        s.oversample = v;
+        setNative(s, 'oversample', v);
+      }
+    }
+  });
+
+  var DynamicsCompressorNode = nodeInterface('DynamicsCompressorNode', AudioNode, function (context, o) {
+    var node = createNode(context, DynamicsCompressorNode.prototype,
+                          { type: 'compressor', inputs: 1, outputs: 1, channel: [2, 'clamped-max', 'speakers'],
+                            params: [['threshold', -24, -100, 0, 'k-rate', true], ['knee', 30, 0, 40, 'k-rate', true],
+                                     ['ratio', 12, 1, 20, 'k-rate', true], ['attack', 0.003, 0, 1, 'k-rate', true],
+                                     ['release', 0.25, 0, 1, 'k-rate', true]] }, o);
+    return node;
+  });
+  define(DynamicsCompressorNode.prototype, {
+    threshold: paramGetter('threshold'), knee: paramGetter('knee'), ratio: paramGetter('ratio'),
+    attack: paramGetter('attack'), release: paramGetter('release'),
+    reduction: {
+      get: function () {
+        var s = nodeState(this);
+        return s.c.id !== 0 ? Math.fround(audioIo.readValue(s.c.id, s.id)) : 0;
+      }
+    }
+  });
+
+  var ConvolverNode = nodeInterface('ConvolverNode', AudioNode, function (context, o) {
+    var node = createNode(context, ConvolverNode.prototype,
+                          { type: 'convolver', inputs: 1, outputs: 1, channel: [2, 'clamped-max', 'speakers'] }, o);
+    var s = nodeState(node);
+    s.normalize = o.disableNormalization !== true;
+    s.buffer = null;
+    if (o.buffer) node.buffer = o.buffer;
+    return node;
+  });
+  define(ConvolverNode.prototype, {
+    normalize: {
+      get: function () { return nodeState(this).normalize; },
+      set: function (v) { nodeState(this).normalize = !!v; }
+    },
+    buffer: {
+      get: function () { return nodeState(this).buffer; },
+      set: function (v) {
+        var s = nodeState(this);
+        if (v !== null) {
+          var b = bufferOf(v);
+          if ([1, 2, 4].indexOf(b.channels.length) === -1) {
+            throw domError('A convolver impulse response must have 1, 2 or 4 channels.', 'NotSupportedError');
+          }
+          if (b.sampleRate !== s.c.sampleRate) {
+            throw domError('The impulse response sample rate must match the context\'s.', 'NotSupportedError');
+          }
+        }
+        s.buffer = v;
+        if (s.c.id !== 0) audioIo.setBuffer(s.c.id, s.id, v === null ? null : pcmOf(v), s.normalize);
+      }
+    }
+  });
+
+  // ---- AnalyserNode: the math is here, over samples copied from native ----
+
+  function fftInPlace(re, im) {
+    var n = re.length, i, j, k;
+    for (i = 1, j = 0; i < n; i++) {
+      var bit = n >> 1;
+      for (; j & bit; bit >>= 1) j ^= bit;
+      j ^= bit;
+      if (i < j) {
+        var t = re[i]; re[i] = re[j]; re[j] = t;
+        t = im[i]; im[i] = im[j]; im[j] = t;
+      }
+    }
+    for (var len = 2; len <= n; len <<= 1) {
+      var ang = -2 * Math.PI / len, wr = Math.cos(ang), wi = Math.sin(ang);
+      for (i = 0; i < n; i += len) {
+        var cr = 1, ci = 0;
+        for (k = 0; k < len / 2; k++) {
+          var ar = re[i + k + len / 2], ai = im[i + k + len / 2];
+          var xr = ar * cr - ai * ci, xi = ar * ci + ai * cr;
+          re[i + k + len / 2] = re[i + k] - xr; im[i + k + len / 2] = im[i + k] - xi;
+          re[i + k] += xr; im[i + k] += xi;
+          var ncr = cr * wr - ci * wi;
+          ci = cr * wi + ci * wr;
+          cr = ncr;
+        }
+      }
+    }
+  }
+  var AnalyserNode = nodeInterface('AnalyserNode', AudioNode, function (context, o) {
+    var node = createNode(context, AnalyserNode.prototype, { type: 'analyser', inputs: 1, outputs: 1 }, o);
+    var s = nodeState(node);
+    s.fftSize = 2048; s.minDecibels = -100; s.maxDecibels = -30; s.smoothing = 0.8;
+    s.smoothed = new Float32Array(1024);
+    s.lastFrequencyTime = -1;
+    if (o.fftSize !== undefined) node.fftSize = o.fftSize;
+    if (o.maxDecibels !== undefined) node.maxDecibels = o.maxDecibels;
+    if (o.minDecibels !== undefined) node.minDecibels = o.minDecibels;
+    if (o.smoothingTimeConstant !== undefined) node.smoothingTimeConstant = o.smoothingTimeConstant;
+    return node;
+  });
+  function analyserSamples(s) {
+    var out = new Float32Array(s.fftSize);
+    if (s.c.id !== 0) audioIo.readSamples(s.c.id, s.id, out);
+    return out;
+  }
+  // The spec's frequency analysis: Blackman window, FFT, magnitude, smoothing
+  // over time; done once per render quantum however often it is asked.
+  function analyserSpectrum(s) {
+    var now = contextTime(s.context);
+    if (now === s.lastFrequencyTime) return s.smoothed;
+    s.lastFrequencyTime = now;
+    var n = s.fftSize, x = analyserSamples(s), re = new Float64Array(n), im = new Float64Array(n);
+    for (var i = 0; i < n; i++) {
+      var w = 0.42 - 0.5 * Math.cos(2 * Math.PI * i / n) + 0.08 * Math.cos(4 * Math.PI * i / n);
+      re[i] = x[i] * w;
+    }
+    fftInPlace(re, im);
+    var bins = n / 2, tau = s.smoothing;
+    if (s.smoothed.length !== bins) s.smoothed = new Float32Array(bins);
+    for (var k = 0; k < bins; k++) {
+      var mag = Math.sqrt(re[k] * re[k] + im[k] * im[k]) / n;
+      var prev = s.smoothed[k];
+      var next = tau * prev + (1 - tau) * mag;
+      s.smoothed[k] = isFinite(next) ? next : 0;
+    }
+    return s.smoothed;
+  }
+  define(AnalyserNode.prototype, {
+    fftSize: {
+      get: function () { return nodeState(this).fftSize; },
+      set: function (v) {
+        v = v >>> 0;
+        if (v < 32 || v > 32768 || (v & (v - 1)) !== 0) {
+          throw domError("Failed to set the 'fftSize' property on 'AnalyserNode': The value provided (" + v + ') must be a power of two between 32 and 32768.', 'IndexSizeError');
+        }
+        var s = nodeState(this);
+        s.fftSize = v;
+        s.smoothed = new Float32Array(v / 2);
+      }
+    },
+    frequencyBinCount: { get: function () { return nodeState(this).fftSize / 2; } },
+    minDecibels: {
+      get: function () { return nodeState(this).minDecibels; },
+      set: function (v) {
+        var s = nodeState(this);
+        if (!(v < s.maxDecibels)) throw domError('minDecibels must be less than maxDecibels.', 'IndexSizeError');
+        s.minDecibels = +v;
+      }
+    },
+    maxDecibels: {
+      get: function () { return nodeState(this).maxDecibels; },
+      set: function (v) {
+        var s = nodeState(this);
+        if (!(v > s.minDecibels)) throw domError('maxDecibels must be greater than minDecibels.', 'IndexSizeError');
+        s.maxDecibels = +v;
+      }
+    },
+    smoothingTimeConstant: {
+      get: function () { return nodeState(this).smoothing; },
+      set: function (v) {
+        if (!(v >= 0 && v <= 1)) throw domError('smoothingTimeConstant must be between 0 and 1.', 'IndexSizeError');
+        nodeState(this).smoothing = +v;
+      }
+    },
+    getFloatTimeDomainData: function (array) {
+      var x = analyserSamples(nodeState(this));
+      for (var i = 0; i < Math.min(array.length, x.length); i++) array[i] = x[i];
+    },
+    getByteTimeDomainData: function (array) {
+      var x = analyserSamples(nodeState(this));
+      for (var i = 0; i < Math.min(array.length, x.length); i++) {
+        array[i] = Math.max(0, Math.min(255, Math.floor(128 * (1 + x[i]))));
+      }
+    },
+    getFloatFrequencyData: function (array) {
+      var m = analyserSpectrum(nodeState(this));
+      for (var i = 0; i < Math.min(array.length, m.length); i++) array[i] = 20 * Math.log10(m[i]);
+    },
+    getByteFrequencyData: function (array) {
+      var s = nodeState(this), m = analyserSpectrum(s);
+      var range = s.maxDecibels - s.minDecibels;
+      for (var i = 0; i < Math.min(array.length, m.length); i++) {
+        var db = 20 * Math.log10(m[i]);
+        array[i] = Math.max(0, Math.min(255, Math.floor(255 / range * (db - s.minDecibels))));
+      }
+    }
+  });
+
+  var ChannelSplitterNode = nodeInterface('ChannelSplitterNode', AudioNode, function (context, o) {
+    var n = o.numberOfOutputs === undefined ? 6 : o.numberOfOutputs >>> 0;
+    if (n < 1 || n > 32) throw domError('numberOfOutputs must be between 1 and 32.', 'IndexSizeError');
+    var node = createNode(context, ChannelSplitterNode.prototype,
+                          { type: 'splitter', inputs: 1, outputs: n, numbers: { numberOfOutputs: n },
+                            channel: [n, 'explicit', 'discrete'] }, o);
+    var s = nodeState(node);
+    s.fixedChannelCount = n;
+    s.fixedMode = 'explicit';
+    return node;
+  });
+
+  var ChannelMergerNode = nodeInterface('ChannelMergerNode', AudioNode, function (context, o) {
+    var n = o.numberOfInputs === undefined ? 6 : o.numberOfInputs >>> 0;
+    if (n < 1 || n > 32) throw domError('numberOfInputs must be between 1 and 32.', 'IndexSizeError');
+    var node = createNode(context, ChannelMergerNode.prototype,
+                          { type: 'merger', inputs: n, outputs: 1, numbers: { numberOfInputs: n },
+                            channel: [1, 'explicit', 'speakers'] }, o);
+    var s = nodeState(node);
+    s.fixedChannelCount = 1;
+    s.fixedMode = 'explicit';
+    return node;
+  });
+
+  var PANNER_NUMBERS = ['refDistance', 'maxDistance', 'rolloffFactor', 'coneInnerAngle', 'coneOuterAngle',
+                        'coneOuterGain'];
+  var PannerNode = nodeInterface('PannerNode', AudioNode, function (context, o) {
+    var numbers = {};
+    var values = { refDistance: 1, maxDistance: 10000, rolloffFactor: 1, coneInnerAngle: 360,
+                   coneOuterAngle: 360, coneOuterGain: 0 };
+    PANNER_NUMBERS.forEach(function (k) { if (o[k] !== undefined) values[k] = +o[k]; numbers[k] = values[k]; });
+    var node = createNode(context, PannerNode.prototype,
+                          { type: 'panner', inputs: 1, outputs: 1, channel: [2, 'clamped-max', 'speakers'],
+                            numbers: numbers,
+                            params: [['positionX', 0, -FLT_MAX, FLT_MAX], ['positionY', 0, -FLT_MAX, FLT_MAX],
+                                     ['positionZ', 0, -FLT_MAX, FLT_MAX], ['orientationX', 1, -FLT_MAX, FLT_MAX],
+                                     ['orientationY', 0, -FLT_MAX, FLT_MAX], ['orientationZ', 0, -FLT_MAX, FLT_MAX]] }, o);
+    var s = nodeState(node);
+    s.values = values;
+    s.panningModel = 'equalpower';
+    s.distanceModel = 'inverse';
+    if (o.panningModel !== undefined) node.panningModel = o.panningModel;
+    if (o.distanceModel !== undefined) node.distanceModel = o.distanceModel;
+    return node;
+  });
+  var pannerMembers = {
+    positionX: paramGetter('positionX'), positionY: paramGetter('positionY'), positionZ: paramGetter('positionZ'),
+    orientationX: paramGetter('orientationX'), orientationY: paramGetter('orientationY'),
+    orientationZ: paramGetter('orientationZ'),
+    panningModel: {
+      get: function () { return nodeState(this).panningModel; },
+      set: function (v) {
+        if (v !== 'equalpower' && v !== 'HRTF') return;
+        var s = nodeState(this);
+        s.panningModel = v;
+        setNative(s, 'panningModel', v);
+      }
+    },
+    distanceModel: {
+      get: function () { return nodeState(this).distanceModel; },
+      set: function (v) {
+        if (v !== 'linear' && v !== 'inverse' && v !== 'exponential') return;
+        var s = nodeState(this);
+        s.distanceModel = v;
+        setNative(s, 'distanceModel', v);
+      }
+    },
+    setPosition: function (x, y, z) { this.positionX.value = x; this.positionY.value = y; this.positionZ.value = z; },
+    setOrientation: function (x, y, z) {
+      this.orientationX.value = x; this.orientationY.value = y; this.orientationZ.value = z;
+    }
+  };
+  PANNER_NUMBERS.forEach(function (k) {
+    pannerMembers[k] = {
+      get: function () { return nodeState(this).values[k]; },
+      set: function (v) {
+        var s = nodeState(this);
+        v = +v;
+        if ((k === 'refDistance' || k === 'rolloffFactor') && v < 0) throw new RangeError(k + ' must be non-negative.');
+        if (k === 'maxDistance' && !(v > 0)) throw new RangeError('maxDistance must be positive.');
+        if (k === 'coneOuterGain' && !(v >= 0 && v <= 1)) throw domError('coneOuterGain must be between 0 and 1.', 'InvalidStateError');
+        s.values[k] = v;
+        setNative(s, k, v);
+      }
+    };
+  });
+  define(PannerNode.prototype, pannerMembers);
+
+  // ---- scheduled sources ----
+
+  function AudioScheduledSourceNode() {
+    throw new TypeError("Failed to construct 'AudioScheduledSourceNode': Illegal constructor");
+  }
+  inherit(AudioScheduledSourceNode, AudioNode);
+  defineEventHandlers(AudioScheduledSourceNode.prototype, ['ended']);
+  global.AudioScheduledSourceNode = AudioScheduledSourceNode;
+
+  function scheduledInit(s) {
+    s.started = false; s.ended = false; s.silentTimer = null; s.stopWhen = Infinity;
+  }
+  function startSource(node, s, when, offset, duration) {
+    if (s.started) {
+      throw domError("Failed to execute 'start' on 'AudioScheduledSourceNode': cannot call start more than once.", 'InvalidStateError');
+    }
+    if (!(when >= 0) || !(offset >= 0) || !(duration >= 0)) {
+      throw new RangeError("Failed to execute 'start' on 'AudioScheduledSourceNode': times must be non-negative.");
+    }
+    s.started = true;
+    if (s.c.state === 'closed') return;
+    if (s.c.id !== 0) {
+      if (s.type === 'bufferSource' && s.buffer !== null) audioIo.setBuffer(s.c.id, s.id, pcmOf(s.buffer));
+      audioSources[s.c.id + ':' + s.id] = node;
+      audioIo.start(s.c.id, s.id, when, offset, duration === Infinity ? undefined : duration);
+      return;
+    }
+    // No device: end it when it would have ended.
+    var length = Infinity;
+    if (s.type === 'bufferSource' && !s.loop && s.buffer !== null) {
+      var b = bufferOf(s.buffer);
+      var rate = Math.abs(paramNow(s.params.playbackRate) * Math.pow(2, paramNow(s.params.detune) / 1200)) || 1;
+      length = Math.min(duration, Math.max(0, b.length / b.sampleRate - offset)) / rate;
+    }
+    var endAt = Math.min(Math.max(when, contextTime(s.context)) + length, s.stopWhen);
+    if (isFinite(endAt)) silentEnd(node, s, endAt);
+  }
+  function silentEnd(node, s, at) {
+    if (s.silentTimer !== null) global.clearTimeout(s.silentTimer);
+    s.silentTimer = global.setTimeout(function () { endSource(node); },
+                                      Math.max(0, at - contextTime(s.context)) * 1000);
+  }
+  function stopSource(node, s, when) {
+    if (!s.started) {
+      throw domError("Failed to execute 'stop' on 'AudioScheduledSourceNode': cannot call stop without calling start first.", 'InvalidStateError');
+    }
+    if (!(when >= 0)) throw new RangeError("Failed to execute 'stop' on 'AudioScheduledSourceNode': the time must be non-negative.");
+    if (s.ended) return;
+    s.stopWhen = when;
+    if (s.c.id !== 0) audioIo.stop(s.c.id, s.id, when);
+    else silentEnd(node, s, Math.max(when, contextTime(s.context)));
+  }
+  function endSource(node) {
+    var s = audioNodeStates.get(node);
+    if (s.ended) return;
+    s.ended = true;
+    s.silentTimer = null;
+    delete audioSources[s.c.id + ':' + s.id];
+    dispatchNow(node, audioEvent('ended'));
+  }
+  var scheduledMembers = {
+    start: function (when, offset, duration) {
+      var s = nodeState(this);
+      if (s.type === 'bufferSource') {
+        startSource(this, s, when === undefined ? 0 : +when, offset === undefined ? 0 : +offset,
+                    duration === undefined ? Infinity : +duration);
+      } else {
+        startSource(this, s, when === undefined ? 0 : +when, 0, Infinity);
+      }
+    },
+    stop: function (when) { stopSource(this, nodeState(this), when === undefined ? 0 : +when); }
+  };
+  define(AudioScheduledSourceNode.prototype, scheduledMembers);
+
+  var AudioBufferSourceNode = nodeInterface('AudioBufferSourceNode', AudioScheduledSourceNode, function (context, o) {
+    var node = createNode(context, AudioBufferSourceNode.prototype,
+                          { type: 'bufferSource', inputs: 0, outputs: 1,
+                            numbers: { loop: o.loop ? 1 : 0, loopStart: +o.loopStart || 0, loopEnd: +o.loopEnd || 0 },
+                            params: [['playbackRate', 1, -FLT_MAX, FLT_MAX, 'k-rate', true],
+                                     ['detune', 0, -FLT_MAX, FLT_MAX, 'k-rate', true]] }, o);
+    var s = nodeState(node);
+    scheduledInit(s);
+    s.buffer = null;
+    s.loop = !!o.loop;
+    s.loopStart = +o.loopStart || 0;
+    s.loopEnd = +o.loopEnd || 0;
+    if (o.buffer) node.buffer = o.buffer;
+    return node;
+  });
+  define(AudioBufferSourceNode.prototype, {
+    buffer: {
+      get: function () { return nodeState(this).buffer; },
+      set: function (value) {
+        var s = nodeState(this);
+        if (value !== null && !audioBufferStates.has(value)) {
+          throw new TypeError("Failed to set the 'buffer' property on 'AudioBufferSourceNode': The provided value is not of type 'AudioBuffer'.");
+        }
+        if (s.buffer !== null && value !== null) {
+          throw domError("Failed to set the 'buffer' property on 'AudioBufferSourceNode': Cannot set buffer to non-null after it has been already been set to a non-null buffer.", 'InvalidStateError');
+        }
+        s.buffer = value;
+        if (s.c.id !== 0 && value !== null) audioIo.setBuffer(s.c.id, s.id, pcmOf(value));
+      }
+    },
+    playbackRate: paramGetter('playbackRate'),
+    detune: paramGetter('detune'),
+    loop: {
+      get: function () { return nodeState(this).loop; },
+      set: function (v) { var s = nodeState(this); s.loop = !!v; setNative(s, 'loop', s.loop ? 1 : 0); }
+    },
+    loopStart: {
+      get: function () { return nodeState(this).loopStart; },
+      set: function (v) { var s = nodeState(this); s.loopStart = +v || 0; setNative(s, 'loopStart', s.loopStart); }
+    },
+    loopEnd: {
+      get: function () { return nodeState(this).loopEnd; },
+      set: function (v) { var s = nodeState(this); s.loopEnd = +v || 0; setNative(s, 'loopEnd', s.loopEnd); }
+    }
+  });
+
+  var OSCILLATOR_TYPES = ['sine', 'square', 'sawtooth', 'triangle'];
+  var OscillatorNode = nodeInterface('OscillatorNode', AudioScheduledSourceNode, function (context, o) {
+    var c = contextOf(context);
+    var node = createNode(context, OscillatorNode.prototype,
+                          { type: 'oscillator', inputs: 0, outputs: 1,
+                            params: [['frequency', 440, -c.sampleRate / 2, c.sampleRate / 2],
+                                     ['detune', 0, -153600, 153600]] }, o);
+    var s = nodeState(node);
+    scheduledInit(s);
+    s.waveType = 'sine';
+    if (o.type === 'custom' && !o.periodicWave) {
+      throw domError("Failed to construct 'OscillatorNode': a custom type needs a periodicWave.", 'InvalidStateError');
+    }
+    if (o.periodicWave) node.setPeriodicWave(o.periodicWave);
+    else if (o.type !== undefined) node.type = o.type;
+    return node;
+  });
+  define(OscillatorNode.prototype, {
+    type: {
+      get: function () { return nodeState(this).waveType; },
+      set: function (v) {
+        var s = nodeState(this);
+        if (v === 'custom') {
+          throw domError("Failed to set the 'type' property on 'OscillatorNode': 'custom' cannot be set directly. Use setPeriodicWave() to create a custom Oscillator type.", 'InvalidStateError');
+        }
+        if (OSCILLATOR_TYPES.indexOf(v) === -1) return;
+        s.waveType = v;
+        setNative(s, 'type', v);
+      }
+    },
+    frequency: paramGetter('frequency'),
+    detune: paramGetter('detune'),
+    setPeriodicWave: function (wave) {
+      var s = nodeState(this);
+      var w = audioState(periodicWaveStates, wave, 'PeriodicWave');
+      s.waveType = 'custom';
+      if (s.c.id !== 0) {
+        audioIo.coefficients(s.c.id, s.id, w.normalize ? 'periodicWave' : 'periodicWaveRaw', w.real, w.imag);
+      }
+    }
+  });
+
+  var ConstantSourceNode = nodeInterface('ConstantSourceNode', AudioScheduledSourceNode, function (context, o) {
+    var node = createNode(context, ConstantSourceNode.prototype,
+                          { type: 'constantSource', inputs: 0, outputs: 1,
+                            params: [['offset', 1, -FLT_MAX, FLT_MAX]] }, o);
+    scheduledInit(nodeState(node));
+    return node;
+  });
+  define(ConstantSourceNode.prototype, { offset: paramGetter('offset') });
+
+  // ---- MediaElementAudioSourceNode ----
+  //
+  // A captured element keeps its own player for everything the page sees --
+  // time, events, seeking -- muted, and the graph plays the element's file,
+  // decoded by the runtime (WAV, MP3, Ogg), following the element: play, pause,
+  // seek, rate, loop and volume are sent as the element reports them.
+
+  var MediaElementAudioSourceNode = nodeInterface('MediaElementAudioSourceNode', AudioNode, function (context, o) {
+    var element = o.mediaElement;
+    if (!element || !(element instanceof HTMLMediaElement)) {
+      throw new TypeError("Failed to construct 'MediaElementAudioSourceNode': mediaElement is required.");
+    }
+    var media = mediaStateOf(element);
+    if (media.captured) {
+      throw domError("Failed to construct 'MediaElementAudioSourceNode': the element is already connected to a MediaElementSourceNode.", 'InvalidStateError');
+    }
+    var node = createNode(context, MediaElementAudioSourceNode.prototype,
+                          { type: 'mediaElement', inputs: 0, outputs: 1 }, o);
+    var s = nodeState(node);
+    s.element = element;
+    media.captured = s;
+    captureElement(node, s, element, media);
+    return node;
+  });
+  define(MediaElementAudioSourceNode.prototype, {
+    mediaElement: { get: function () { return nodeState(this).element; } }
+  });
+  function captureElement(node, s, element, media) {
+    if (s.c.id === 0) return;
+    var key = s.c.id + ':' + s.id;
+    audioElements[key] = element;
+    muteNativePlayer(media);
+    function sync(seek) {
+      if (s.c.state === 'closed') return;
+      audioIo.set(s.c.id, s.id, 'rate', element.playbackRate);
+      audioIo.set(s.c.id, s.id, 'loop', element.loop ? 1 : 0);
+      audioIo.set(s.c.id, s.id, 'volume', element.muted ? 0 : element.volume);
+      if (seek) audioIo.set(s.c.id, s.id, 'position', element.currentTime);
+      audioIo.set(s.c.id, s.id, 'playing', element.paused || element.ended ? 0 : 1);
+    }
+    var loaded = '';
+    function load() {
+      var src = element.currentSrc || element.src;
+      if (!src || src === loaded) return;
+      loaded = src;
+      global.fetch(src).then(function (r) { return r.arrayBuffer(); }).then(function (bytes) {
+        return new Promise(function (resolve, reject) {
+          var serial = audioIo.decode(bytes);
+          audioDecodes[serial] = { resolve: resolve, fail: reject, success: null };
+        });
+      }).then(function (buffer) {
+        if (s.c.state === 'closed') return;
+        audioIo.setBuffer(s.c.id, s.id, bufferOf(buffer).pcm);
+        sync(true);
+      }, function (e) {
+        global.console.warn('ScreenKit: a MediaElementAudioSourceNode could not decode ' + src + ' (' +
+                     (e && e.message ? e.message : e) + '); it plays silently. Routing an element decodes ' +
+                     'WAV, MP3 and Ogg Vorbis.');
+      });
+    }
+    ['loadedmetadata', 'play', 'playing', 'pause', 'ended', 'seeked', 'ratechange', 'volumechange'].forEach(function (t) {
+      element.addEventListener(t, function () { load(); sync(t !== 'volumechange' && t !== 'ratechange'); });
+    });
+    load();
+  }
+
+  // ---- the contexts ----
+
+  function BaseAudioContext() { throw new TypeError("Failed to construct 'BaseAudioContext': Illegal constructor"); }
+  inherit(BaseAudioContext, EventTarget);
+  defineEventHandlers(BaseAudioContext.prototype, ['statechange']);
+  function contextOf(value) { return audioState(audioContextStates, value, 'BaseAudioContext'); }
+  function contextTime(context) {
+    var c = audioContextStates.get(context);
+    if (c.id !== 0) return audioIo.currentTime(c.id);
+    // No device: the context's own clock, from performance.now().
+    var now = global.performance.now();
+    return (c.silentElapsed + (c.state === 'running' ? now - c.silentSince : 0)) / 1000;
+  }
+  function setContextState(context, c, state) {
+    if (c.state === state) return;
+    if (c.id === 0) {
+      var now = global.performance.now();
+      if (c.state === 'running') c.silentElapsed += now - c.silentSince;
+      c.silentSince = now;
+    }
+    c.state = state;
+    global.setTimeout(function () { dispatchNow(context, audioEvent('statechange')); }, 0);
+  }
+  function newContextState(context, id, sampleRate, channels, offline) {
+    var c = {
+      id: id, context: context, offline: offline, state: offline ? 'suspended' : 'running',
+      sampleRate: sampleRate, destination: null, listener: null, silentSince: global.performance.now(),
+      silentElapsed: 0, length: 0, channels: channels, rendering: null, suspends: Object.create(null)
+    };
+    audioContextStates.set(context, c);
+    c.destination = makeDestination(context, c, channels);
+    c.listener = makeListener(context);
+    return c;
+  }
+  define(BaseAudioContext.prototype, {
+    state: { get: function () { return contextOf(this).state; } },
+    sampleRate: { get: function () { return contextOf(this).sampleRate; } },
+    currentTime: { get: function () { contextOf(this); return contextTime(this); } },
+    destination: { get: function () { return contextOf(this).destination; } },
+    listener: { get: function () { return contextOf(this).listener; } },
+    audioWorklet: { get: function () { contextOf(this); return undefined; } },
+    createGain: function () { return new GainNode(this); },
+    createStereoPanner: function () { return new StereoPannerNode(this); },
+    createBufferSource: function () { return new AudioBufferSourceNode(this); },
+    createOscillator: function () { return new OscillatorNode(this); },
+    createConstantSource: function () { return new ConstantSourceNode(this); },
+    createBiquadFilter: function () { return new BiquadFilterNode(this); },
+    createIIRFilter: function (feedforward, feedback) {
+      return new IIRFilterNode(this, { feedforward: feedforward, feedback: feedback });
+    },
+    createDelay: function (maxDelayTime) {
+      return new DelayNode(this, { maxDelayTime: maxDelayTime === undefined ? 1 : maxDelayTime });
+    },
+    createDynamicsCompressor: function () { return new DynamicsCompressorNode(this); },
+    createWaveShaper: function () { return new WaveShaperNode(this); },
+    createConvolver: function () { return new ConvolverNode(this); },
+    createAnalyser: function () { return new AnalyserNode(this); },
+    createChannelSplitter: function (n) { return new ChannelSplitterNode(this, { numberOfOutputs: n === undefined ? 6 : n }); },
+    createChannelMerger: function (n) { return new ChannelMergerNode(this, { numberOfInputs: n === undefined ? 6 : n }); },
+    createPanner: function () { return new PannerNode(this); },
+    createPeriodicWave: function (real, imag, constraints) {
+      return new PeriodicWave(this, { real: real, imag: imag,
+                                      disableNormalization: !!(constraints && constraints.disableNormalization) });
+    },
+    createBuffer: function (numberOfChannels, length, sampleRate) {
+      contextOf(this);
+      return new AudioBuffer({ numberOfChannels: numberOfChannels, length: length, sampleRate: sampleRate });
+    },
+    decodeAudioData: function (data, success, error) {
+      contextOf(this);
+      return new Promise(function (resolve, reject) {
+        var fail = function (e) {
+          if (typeof error === 'function') error(e);
+          reject(e);
+        };
+        if (!(data instanceof ArrayBuffer)) {
+          fail(new TypeError("Failed to execute 'decodeAudioData' on 'BaseAudioContext': parameter 1 is not of type 'ArrayBuffer'."));
+          return;
+        }
+        if (audioIo === null) {
+          fail(domError('Unable to decode audio data: no audio decoder.', 'EncodingError'));
+          return;
+        }
+        var serial = audioIo.decode(data);
+        audioDecodes[serial] = { resolve: resolve, fail: fail, success: success };
+      });
+    }
+  });
+  global.BaseAudioContext = BaseAudioContext;
+
+  function AudioContext(options) {
+    if (!(this instanceof AudioContext)) {
+      throw new TypeError("Failed to construct 'AudioContext': Please use the 'new' operator.");
+    }
+    var id = 0;
+    try {
+      id = audioIo.createContext();
+    } catch (e) {
+      if (!audioSilenceWarned) {
+        audioSilenceWarned = true;
+        global.console.warn('ScreenKit: ' + (e && e.message ? e.message : e) +
+                     ' -- AudioContext runs silently on its own clock.');
+      }
+    }
+    newContextState(this, id, AUDIO_RT_RATE, 2, false);
+  }
+  inherit(AudioContext, BaseAudioContext);
+  function settle(context, c, state, native) {
+    return new Promise(function (resolve, reject) {
+      if (c.state === 'closed') {
+        reject(domError('Cannot ' + native + ' a closed AudioContext.', 'InvalidStateError'));
+        return;
+      }
+      if (c.id !== 0) audioIo[native](c.id);
+      setContextState(context, c, state);
+      resolve();
+    });
+  }
+  define(AudioContext.prototype, {
+    baseLatency: { get: function () { contextOf(this); return 128 / AUDIO_RT_RATE; } },
+    outputLatency: { get: function () { contextOf(this); return 0.02; } },
+    resume: function () { return settle(this, contextOf(this), 'running', 'resume'); },
+    suspend: function () { return settle(this, contextOf(this), 'suspended', 'suspend'); },
+    close: function () {
+      var context = this, c = contextOf(this);
+      return new Promise(function (resolve, reject) {
+        if (c.state === 'closed') {
+          reject(domError('Cannot close a closed AudioContext.', 'InvalidStateError'));
+          return;
+        }
+        if (c.id !== 0) audioIo.close(c.id);
+        Object.keys(audioSources).forEach(function (k) {
+          if (k.indexOf(c.id + ':') === 0) delete audioSources[k];
+        });
+        setContextState(context, c, 'closed');
+        resolve();
+      });
+    },
+    getOutputTimestamp: function () {
+      return { contextTime: contextTime(this), performanceTime: global.performance.now() };
+    },
+    createMediaElementSource: function (element) {
+      return new MediaElementAudioSourceNode(this, { mediaElement: element });
+    }
+  });
+
+  function OfflineAudioCompletionEvent(type, init) {
+    if (!(this instanceof OfflineAudioCompletionEvent)) {
+      throw new TypeError("Failed to construct 'OfflineAudioCompletionEvent': Please use the 'new' operator.");
+    }
+    var event = new Event(type, init);
+    event.renderedBuffer = init && init.renderedBuffer;
+    Object.setPrototypeOf(event, OfflineAudioCompletionEvent.prototype);
+    return event;
+  }
+  inherit(OfflineAudioCompletionEvent, Event);
+
+  function OfflineAudioContext(a, b, c3) {
+    if (!(this instanceof OfflineAudioContext)) {
+      throw new TypeError("Failed to construct 'OfflineAudioContext': Please use the 'new' operator.");
+    }
+    var options = typeof a === 'object' && a !== null ? a : { numberOfChannels: a, length: b, sampleRate: c3 };
+    var channels = options.numberOfChannels === undefined ? 1 : options.numberOfChannels >>> 0;
+    var length = options.length >>> 0;
+    var rate = +options.sampleRate;
+    if (channels < 1 || channels > 32) throw domError('numberOfChannels must be between 1 and 32.', 'NotSupportedError');
+    if (length < 1) throw domError('length must be at least 1.', 'NotSupportedError');
+    if (!(rate >= 3000 && rate <= 768000)) throw domError('sampleRate must be between 3000 and 768000.', 'NotSupportedError');
+    if (audioIo === null) throw domError('OfflineAudioContext needs the audio layer.', 'NotSupportedError');
+    var c = newContextState(this, audioIo.createOffline(channels, length, rate), rate, channels, true);
+    c.length = length;
+    audioOffline[c.id] = this;
+  }
+  inherit(OfflineAudioContext, BaseAudioContext);
+  defineEventHandlers(OfflineAudioContext.prototype, ['complete']);
+  define(OfflineAudioContext.prototype, {
+    length: { get: function () { return contextOf(this).length; } },
+    startRendering: function () {
+      var context = this, c = contextOf(this);
+      if (c.rendering !== null) {
+        return Promise.reject(domError('startRendering() was already called.', 'InvalidStateError'));
+      }
+      c.rendering = {};
+      var promise = new Promise(function (resolve, reject) { c.rendering.resolve = resolve; c.rendering.reject = reject; });
+      audioIo.startRendering(c.id);
+      setContextState(context, c, 'running');
+      return promise;
+    },
+    suspend: function (time) {
+      var c = contextOf(this);
+      var frame = Math.ceil(+time * c.sampleRate / 128) * 128;
+      if (!(time >= 0) || frame >= c.length) {
+        return Promise.reject(domError('The suspend time is outside the rendering range.', 'InvalidStateError'));
+      }
+      if (c.suspends[frame]) return Promise.reject(domError('A suspend is already scheduled at that time.', 'InvalidStateError'));
+      return new Promise(function (resolve) {
+        c.suspends[frame] = resolve;
+        audioIo.suspendAt(c.id, frame);
+      });
+    },
+    resume: function () {
+      var context = this, c = contextOf(this);
+      return new Promise(function (resolve, reject) {
+        if (c.rendering === null || c.state === 'closed') {
+          reject(domError('The context is not suspended in a render.', 'InvalidStateError'));
+          return;
+        }
+        setContextState(context, c, 'running');
+        audioIo.resume(c.id);
+        resolve();
+      });
+    }
+  });
+
+  if (audioIo !== null) {
+    global.AudioContext = AudioContext;
+    global.OfflineAudioContext = OfflineAudioContext;
+    global.OfflineAudioCompletionEvent = OfflineAudioCompletionEvent;
+    global.AudioBuffer = AudioBuffer;
+    global.PeriodicWave = PeriodicWave;
+    audioIo.onevent = function (type, payload) {
+      if (type === 'ended') {
+        var source = audioSources[payload.context + ':' + payload.node];
+        if (source !== undefined) endSource(source);
+        return;
+      }
+      if (type === 'elementEnded') return;  // the element's own player says `ended`
+      if (type === 'offlineSuspended') {
+        var sctx = audioOffline[payload.context];
+        if (sctx === undefined) return;
+        var sc = audioContextStates.get(sctx);
+        var resolve = sc.suspends[payload.frame];
+        delete sc.suspends[payload.frame];
+        setContextState(sctx, sc, 'suspended');
+        if (resolve) resolve();
+        return;
+      }
+      if (type === 'offlineComplete') {
+        var octx = audioOffline[payload.context];
+        if (octx === undefined) return;
+        delete audioOffline[payload.context];
+        var oc = audioContextStates.get(octx);
+        var rendered = wrapPcm(payload);
+        setContextState(octx, oc, 'closed');
+        dispatchNow(octx, (function () {
+          var e = new OfflineAudioCompletionEvent('complete', { renderedBuffer: rendered });
+          e.isTrusted = true;
+          return e;
+        })());
+        oc.rendering.resolve(rendered);
+        return;
+      }
+      var entry = audioDecodes[payload.serial];
+      if (entry === undefined) return;
+      delete audioDecodes[payload.serial];
+      if (type === 'decodeError') {
+        entry.fail(domError('Unable to decode audio data: ' + payload.message, 'EncodingError'));
+        return;
+      }
+      var buffer = wrapPcm(payload);
+      if (typeof entry.success === 'function') entry.success(buffer);
+      entry.resolve(buffer);
+    };
+  }
+
+  // -------------------------------------------------------------------------
+  // Storage: localStorage and sessionStorage
+  //
+  // The WHATWG Storage interface: length, key(), getItem(), setItem(),
+  // removeItem(), clear(), and the named properties (`localStorage.score = 3`),
+  // through a Proxy as a browser's are.
+  //
+  // localStorage persists through __screenkit.storage (bindings/Storage.h):
+  // NSUserDefaults on Apple -- a tvOS app has no lasting files of its own -- and
+  // a file in the app's private data directory elsewhere. The whole store is
+  // written on each change; stores are small, and a write either lands whole or
+  // leaves the previous one. Each app has its own store, named by the `id` its
+  // package manifest carries (`screenkit bundle` writes it from package.json);
+  // a page from a dev server is keyed by that server's host instead.
+  //
+  // A store holds at most what `quota()` says (5 M characters, less on tvOS),
+  // counting keys and values as a browser does; past that setItem throws
+  // QuotaExceededError and changes nothing. sessionStorage is the same
+  // interface, in memory, for the runtime's life. A sandboxed <iframe> without
+  // allow-storage gets no localStorage: reading it throws SecurityError.
+  // -------------------------------------------------------------------------
+
+  var storageIo = io && io.storage ? io.storage : null;
+  var storageStates = new WeakMap();
+  function Storage() { throw new TypeError("Failed to construct 'Storage': Illegal constructor"); }
+  function storageOf(value) {
+    var s = storageStates.get(value);
+    if (s === undefined) throw new TypeError('Illegal invocation: the receiver is not a Storage');
+    if (s.persistent && !s.loaded) loadStore(s);
+    return s;
+  }
+  function storageScope() {
+    try {
+      var bytes = new Uint8Array(io.readFile('manifest.json'));
+      var manifest = JSON.parse(utf8 !== null ? utf8.decode(bytes) : String.fromCharCode.apply(null, bytes));
+      if (manifest && typeof manifest.id === 'string' && /^[A-Za-z0-9._-]{1,200}$/.test(manifest.id)) {
+        return manifest.id;
+      }
+    } catch (e) { /* no package (a dev server, a test): fall through */ }
+    var host = String(global.location && global.location.host || '').replace(/[^A-Za-z0-9._-]/g, '_');
+    return host ? 'dev-' + host : 'default';
+  }
+  function loadStore(s) {
+    s.loaded = true;
+    s.scope = storageScope();
+    s.quota = storageIo.quota();
+    var text = null;
+    try {
+      text = storageIo.load(s.scope);
+    } catch (e) {
+      announce('storage-load', 'ScreenKit: localStorage could not be read (' + (e && e.message) + '); it starts empty.');
+    }
+    if (text === null || text === '') return;
+    try {
+      var pairs = JSON.parse(text);
+      for (var i = 0; i < pairs.length; i++) {
+        s.map.set(String(pairs[i][0]), String(pairs[i][1]));
+        s.used += String(pairs[i][0]).length + String(pairs[i][1]).length;
+      }
+    } catch (e) {
+      announce('storage-corrupt', 'ScreenKit: the saved localStorage of "' + s.scope + '" is not readable; it starts empty.');
+    }
+  }
+  function persist(s) {
+    if (!s.persistent) return;
+    var pairs = [];
+    s.map.forEach(function (v, k) { pairs.push([k, v]); });
+    storageIo.save(s.scope, JSON.stringify(pairs));
+  }
+  function quotaError() {
+    return domError("Failed to execute 'setItem' on 'Storage': Setting the value exceeded the quota.",
+                    'QuotaExceededError');
+  }
+  function setItem(s, key, value) {
+    key = String(key);
+    value = String(value);
+    var old = s.map.get(key);
+    var used = s.used - (old === undefined ? 0 : key.length + old.length) + key.length + value.length;
+    if (used > s.quota) throw quotaError();
+    if (old === value) return;
+    s.map.set(key, value);
+    var before = s.used;
+    s.used = used;
+    try {
+      persist(s);
+    } catch (e) {
+      // The platform refused the write: undo, so memory matches what is saved.
+      if (old === undefined) s.map.delete(key); else s.map.set(key, old);
+      s.used = before;
+      throw quotaError();
+    }
+  }
+  function removeItem(s, key) {
+    key = String(key);
+    var old = s.map.get(key);
+    if (old === undefined) return;
+    s.map.delete(key);
+    s.used -= key.length + old.length;
+    persist(s);
+  }
+  define(Storage.prototype, {
+    length: { get: function () { return storageOf(this).map.size; } },
+    key: function (index) {
+      var s = storageOf(this), i = index >>> 0, n = 0, found = null;
+      if (i >= s.map.size) return null;
+      s.map.forEach(function (v, k) { if (n++ === i) found = k; });
+      return found;
+    },
+    getItem: function (key) {
+      var v = storageOf(this).map.get(String(key));
+      return v === undefined ? null : v;
+    },
+    setItem: function (key, value) {
+      if (arguments.length < 2) {
+        throw new TypeError("Failed to execute 'setItem' on 'Storage': 2 arguments required, but only " + arguments.length + ' present.');
+      }
+      setItem(storageOf(this), key, value);
+    },
+    removeItem: function (key) { removeItem(storageOf(this), key); },
+    clear: function () {
+      var s = storageOf(this);
+      if (s.map.size === 0) return;
+      s.map.clear();
+      s.used = 0;
+      if (s.persistent) storageIo.remove(s.scope);
+    }
+  });
+  global.Storage = Storage;
+
+  // A Storage with named properties: `store.x` reads, writes and deletes items,
+  // except where the name is one of Storage's own members.
+  function makeStorage(persistent) {
+    var target = Object.create(Storage.prototype);
+    var state = { persistent: persistent, loaded: !persistent, map: new Map(), used: 0, scope: '',
+                  quota: persistent ? 0 : 5 * 1024 * 1024 };
+    storageStates.set(target, state);
+    if (typeof Proxy !== 'function') return target;
+    var proxy = new Proxy(target, {
+      get: function (t, p) {
+        if (typeof p === 'symbol' || p in t) return t[p];
+        var v = storageOf(t).map.get(p);
+        return v === undefined ? undefined : v;
+      },
+      set: function (t, p, v) {
+        if (typeof p === 'symbol' || p in Storage.prototype) { t[p] = v; return true; }
+        setItem(storageOf(t), p, v);
+        return true;
+      },
+      deleteProperty: function (t, p) {
+        if (typeof p !== 'symbol') removeItem(storageOf(t), p);
+        return true;
+      },
+      has: function (t, p) { return p in t || (typeof p === 'string' && storageOf(t).map.has(p)); },
+      ownKeys: function (t) {
+        var keys = [];
+        storageOf(t).map.forEach(function (v, k) { keys.push(k); });
+        return keys;
+      },
+      getOwnPropertyDescriptor: function (t, p) {
+        if (typeof p !== 'string') return undefined;
+        var v = storageOf(t).map.get(p);
+        if (v === undefined) return undefined;
+        return { value: v, writable: true, enumerable: true, configurable: true };
+      }
+    });
+    storageStates.set(proxy, state);
+    return proxy;
+  }
+
+  var localStore = storageIo !== null ? makeStorage(true) : null;
+  var sessionStore = makeStorage(false);
+  Object.defineProperty(global, 'localStorage', {
+    get: function () {
+      if (localStore === null) {
+        throw domError("Failed to read the 'localStorage' property from 'Window': The document is sandboxed and lacks the 'allow-storage' flag.", 'SecurityError');
+      }
+      return localStore;
+    },
+    enumerable: true, configurable: true
+  });
+  Object.defineProperty(global, 'sessionStorage', {
+    get: function () { return sessionStore; }, enumerable: true, configurable: true
+  });
 
   // -------------------------------------------------------------------------
   // Gamepads: the W3C Gamepad API

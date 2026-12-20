@@ -21,6 +21,15 @@
 # by name and signature. Media3 itself ships consumer rules in its AARs.
 -keep class dev.screenkit.media.VideoPlayer { *; }
 
+# ScreenKitActivity creates ScreenKit Go's discovery by name (LanDiscovery.create),
+# so the class and its Context constructor have to keep theirs. A build
+# without -Pscreenkit.go has no such class, and the rule matches nothing.
+-keep class dev.screenkit.host.GoDiscovery { public <init>(android.content.Context); }
+
+# runtime/android/jni/HostMain.cpp takes the splash down by calling the
+# activity's dismissSplash() through GetMethodID.
+-keep class dev.screenkit.host.ScreenKitActivity { public void dismissSplash(); }
+
 # Any class with native methods keeps them under their own names: the JNI
 # symbol or RegisterNatives entry is the only thing that refers to them.
 -keepclasseswithmembernames,includedescriptorclasses class * {

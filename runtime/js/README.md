@@ -394,6 +394,9 @@ evidence is Phaser's gamepad plugin (`device/Input.js` enables it on `navigator.
 | Fonts | `FontFace`, `document.fonts` | JS |
 | Paths | `Path2D` | JS, records commands |
 | Timers | `setTimeout` & co, `requestAnimationFrame`, `queueMicrotask` | native, since M3 |
+| Audio | `AudioContext`, `OfflineAudioContext`, `AudioBuffer`, `AudioParam`, `PeriodicWave`, `AudioListener`, every node but the worklet and script ones; `Audio` / `<audio>` playback | JS over `__screenkit.audio` (a native audio graph and decoders) and `__screenkit.media` (see "Audio") |
+| Storage | `Storage`, `localStorage` (persistent), `sessionStorage` | JS over `__screenkit.storage` (see "Storage") |
+| Page Visibility | `document.visibilityState`, `document.hidden`, `visibilitychange` | JS, from the lifecycle (`pause`/`resume`) |
 | Video | `HTMLMediaElement`, `HTMLVideoElement`, `HTMLAudioElement` (plays nothing), `MediaError`, `TimeRanges`, `TextTrack`, `TextTrackList`, `TextTrackCue`, `VTTCue`, `TrackEvent`, `VideoPlaybackQuality` | JS over `__screenkit.media` (the platform's player; see "Video") |
 | Instances | `HTMLIFrameElement`, `window.postMessage`, `MessageEvent` with `source`, `structuredClone`, `window.parent`/`top`/`frames`/`length`, `element.focus()`, `window` `pause`/`resume` | JS over `__screenkit.instances` (a second runtime; see "Instances") |
 
@@ -691,7 +694,7 @@ between videos, `z-index` then document order decide. The Blits example sets `z-
 ### The Shaka layer: @screenkit/shaka
 
 Real Shaka Player cannot run here: it feeds MediaSource Extensions, and there are none. So
-`packages/@screenkit/shaka` is a player whose API mirrors **Shaka Player 5**'s over the element's
+`packages/shaka` is a player whose API mirrors **Shaka Player 5**'s over the element's
 controller, `video[Symbol.for('screenkit.media')]`, and **`@screenkit/vite-plugin` resolves
 `shaka-player`** -- and every subpath of it -- **to it**, so Shaka code builds and runs unmodified
 (the Blits `PlayerManager.js`). It is also importable directly.
@@ -774,8 +777,7 @@ change of its own `paused`. Shutdown stops every player synchronously: nothing i
 it returns (`media-runtime-pause`, `media-shutdown`, and `leaks-media-shutdown` under leaks(1)).
 
 **Deliberately absent:** MediaSource Extensions and `srcObject` (a warning, once), EME
-(`requestMediaKeySystemAccess`, `MediaKeys` -- DRM is configured through the Shaka layer), `<audio>`
-playback and Web Audio, picture-in-picture, `captureStream`, and native caption rendering (VLC's on
+(`requestMediaKeySystemAccess`, `MediaKeys` -- DRM is configured through the Shaka layer), picture-in-picture, `captureStream`, and native caption rendering (VLC's on
 Linux is the one exception). `gl.texImage2D(..., video)` is not yet supported (`deferred-work.md`).
 `dom-identity-and-absence` asserts the absences.
 
@@ -784,6 +786,103 @@ build machine's `ffmpeg` (`tests/net/media.mjs`: a two-variant HLS stream with a
 a live window, DASH, MP4, CENC DASH, a FairPlay-keyed playlist, a corrupt file) and a fake licence
 server that records what reached it -- one row per line of the spec's matrix, through the element
 and through the Shaka API, on macOS, Android and the Pi. No row reaches the public internet.
+
+## Storage
+
+`localStorage` and `sessionStorage`, with the WHATWG `Storage` interface: `length`, `key()`,
+`getItem()`, `setItem()`, `removeItem()`, `clear()`, and named properties (`localStorage.score = 3`)
+through a `Proxy`.
+
+`localStorage` **persists on the device** through `__screenkit.storage` (`bindings/Storage.h`):
+
+| Platform | Where |
+|---|---|
+| tvOS, macOS | `NSUserDefaults`, key `ScreenKit.localStorage.<app id>`. A tvOS app has no lasting files of its own, only caches the system may purge, so the defaults database is what survives. |
+| Android TV, Fire TV | a file in the app's private data directory (`SDL_GetPrefPath`) |
+| Linux, Batocera | a file under `$XDG_DATA_HOME` (`SDL_GetPrefPath`) |
+
+- **One store per app:** the store is keyed by the `id` in the package manifest. `screenkit bundle`
+  writes the `id` from `package.json`'s `name`, folded to `[A-Za-z0-9._-]`. A page from a dev
+  server is keyed by that server's host, so development never touches the installed app's store.
+- **Writes:** the whole store is written on every change, file stores to a temporary file renamed
+  into place. A write either lands whole or leaves the previous store.
+- **Quota:** a store holds at most 5 M characters (keys plus values), or 256 K on tvOS, whose
+  defaults database is small. Past that, `setItem` throws `QuotaExceededError` and changes nothing.
+  So does a write the platform refuses.
+- **`sessionStorage`:** the same interface, in memory, for the runtime's life.
+- **Sandboxed `<iframe>`s:** one without `allow-storage` has no `localStorage`; reading it throws
+  `SecurityError`, as in a browser.
+- **Not provided:** the cross-document `storage` event, because a runtime has one document.
+
+**Proven by:**
+- `storage-local`: persistence across runtimes, named properties, the quota, `clear`.
+- `storage-sandboxed`.
+- `storage-user-defaults`: the Apple backend itself.
+- `SCREENKIT_STORAGE_DIR` points the file backend at a directory of the row's own, so the suite never
+  touches a real store.
+
+## Audio
+
+Web Audio as browsers implement it, apart from script-run audio. The object model and its validation
+are JavaScript (`dom-shim.js`, "Audio"). The graph is native (`core/src/audio/`): it renders in
+128-frame quanta pulled from the destination, each node once per quantum, by the spec's processing
+model. JS sends commands the graph applies at its next quantum boundary, so rendering never waits on
+the JS thread.
+
+| | |
+|---|---|
+| Contexts | `AudioContext` (48 kHz, starts `running`: a TV has no gesture to wait for), `OfflineAudioContext` with `startRendering`, `suspend(t)`/`resume`, `oncomplete` |
+| Sources | `AudioBufferSourceNode`, `OscillatorNode` (sine, square, sawtooth, triangle, `PeriodicWave`; band-limited), `ConstantSourceNode`, `MediaElementAudioSourceNode` |
+| Processing | `GainNode`, `StereoPannerNode`, `BiquadFilterNode` (all eight types), `IIRFilterNode`, `DelayNode` (closes feedback cycles), `DynamicsCompressorNode`, `WaveShaperNode` (with 2x/4x oversampling), `ConvolverNode` (partitioned FFT, normalized), `ChannelSplitterNode`, `ChannelMergerNode`, `PannerNode` and `AudioListener` |
+| Analysis | `AnalyserNode`: time-domain and frequency data, Blackman window, smoothing |
+| Params | `AudioParam`: every automation method, a-rate per sample and k-rate per quantum, and audio-rate modulation from connected nodes |
+| Data | `AudioBuffer`, and `decodeAudioData` (promise and callbacks) for WAV, MP3 and Ogg Vorbis |
+
+- **Channels:** buses carry up to 32 channels. `channelCount`, `channelCountMode` and
+  `channelInterpretation` up- and down-mix by the spec's speaker rules.
+- **Cycles:** a cycle with no `DelayNode` in it is muted, as the spec says. A delay inside a cycle
+  is at least one quantum.
+- **Decoding:** the formats are decoded by the same vendored decoders on every platform: dr_wav,
+  dr_mp3 and stb_vorbis, pinned by `tools/vendor/audio-decoders.sh`. The format comes from the
+  first bytes. Anything else, Opus included, rejects with `EncodingError`. A decoded buffer's
+  `getChannelData()` is the native sample memory itself.
+- **No audio device:** an `AudioContext` still runs, silently, on `performance.now()`'s clock, and
+  its sources still end on time.
+- **Lifecycle:** a `Paused` runtime (Architecture.md §5.1) is silent, and its contexts' clocks stand
+  still. `document.visibilityState` is `hidden` while an instance is paused, and
+  `visibilitychange` fires on each change.
+
+**`<audio>`** and `new Audio(src)` play through the same platform player `<video>` uses: AVPlayer,
+ExoPlayer or libvlc. That gives all of `HTMLMediaElement` (play, pause, seek, loop, volume, rate and
+every event) and whatever audio formats the player plays, MP3, AAC and WAV among them, with Ogg off
+Apple. An element captured by `createMediaElementSource` keeps its player for time and events, but
+muted. The graph plays the element's file, decoded by the runtime, so routing covers WAV, MP3 and
+Ogg Vorbis.
+
+**Where it differs from a browser:**
+- HRTF panning renders as equal-power.
+- `PannerNode` computes its position once per quantum.
+- `DynamicsCompressorNode` has no look-ahead.
+- `WaveShaperNode`'s oversampling is linear.
+
+**Deliberately absent:** `AudioWorklet`, `AudioWorkletNode` and `ScriptProcessorNode`, because
+script-run audio needs a JavaScript runtime on the audio thread. Also absent: the `MediaStream`
+nodes and `webkitAudioContext`. They are `undefined`, so an engine that feature-detects falls back
+(`audio-context`).
+
+**Proven by** the `audio-*` rows on SDL's `disk` driver, so the suite is silent and the output can
+be read back:
+- `audio-graph-nodes`: every node, rendered offline and checked against the spec's math.
+- `audio-param-automation`: every automation curve, sample-accurate, and modulation.
+- `audio-cycle`: feedback through a delay, and a muted cycle.
+- `audio-analyser`.
+- `audio-mix`.
+- `audio-ended`.
+- `audio-element`: `<audio>` playback, and an element routed into the graph, heard in the output.
+- `audio-runtime-pause` and `audio-shutdown`.
+
+End to end, `tools/audio-examples.sh` runs Phaser, `@pixi/sound`, Howler.js (both paths) and KAPLAY
+(sounds and music) and checks that each one's output is not silent.
 
 ## Instances: `<iframe>`
 

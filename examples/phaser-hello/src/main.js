@@ -8,6 +8,8 @@ class Hello extends Phaser.Scene {
   preload() {
     this.load.image('logo', '/assets/logo.png')
     this.load.bitmapFont('lato', '/assets/lato-black-plain.png', '/assets/lato-black-plain.xml')
+    // A chime (tools/sounds/make-sounds.mjs), played by Phaser's WebAudioSoundManager.
+    this.load.audio('chime', '/assets/chime.wav')
   }
 
   create() {
@@ -21,6 +23,13 @@ class Hello extends Phaser.Scene {
 
     this.layout(this.scale.gameSize)
     this.scale.on('resize', this.layout, this)
+
+    // The chime once a second; a TV has no gesture to wait for, so it plays at once.
+    this.time.addEvent({ delay: 1000, loop: true, callback: () => this.sound.play('chime') })
+    this.sound.play('chime')
+    const kind = this.sound instanceof Phaser.Sound.WebAudioSoundManager ? 'WebAudioSoundManager'
+      : this.sound instanceof Phaser.Sound.HTML5AudioSoundManager ? 'HTML5AudioSoundManager' : 'NoAudioSoundManager'
+    console.log(`[sound] phaser: ${kind} playing chime`)
   }
 
   // Laid out on a 720-unit-tall design, which the camera zooms to the screen's

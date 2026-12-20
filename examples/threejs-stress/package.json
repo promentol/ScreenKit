@@ -1,0 +1,30 @@
+{
+  "name": "screenkit-example-threejs-stress",
+  "private": true,
+  "version": "1.0.0",
+  "type": "module",
+  "description": "three.js stress test: how much 3D a device sustains at its frame rate, and what the JavaScript costs.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "build:screenkit": "screenkit build",
+    "build:android": "screenkit build android",
+    "screenkit:dev": "screenkit dev",
+    "screenkit:build": "screenkit build",
+    "screenkit:run": "screenkit run macos"
+  },
+  "screenkit": {
+    "android": { "appId": "dev.screenkit.threestress", "name": "three.js Stress" }
+  },
+  "dependencies": {
+    "three": "^0.186.0"
+  },
+  "devDependencies": {
+    "@screenkit/cli": "*",
+    "@screenkit/vite-plugin": "*",
+    "@vitejs/plugin-legacy": "^8.2.3",
+    "terser": "^5.51.2",
+    "vite": "^8.2.2"
+  }
+}

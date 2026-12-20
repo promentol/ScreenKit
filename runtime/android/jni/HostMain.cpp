@@ -32,6 +32,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <thread>
 
@@ -44,6 +45,7 @@
 
 #include <screenkit/Input.h>
 #include <screenkit/Instance.h>
+#include <screenkit/Launch.h>
 #include <screenkit/Log.h>
 #include <screenkit/Runtime.h>
 #include <screenkit/Viewport.h>
@@ -53,6 +55,11 @@
 #include "media/MediaPlayer.h"
 #include "media/MediaPlayerAndroid.h"
 #include "net/NetServiceAndroid.h"
+#if SCREENKIT_DEV_CLIENT
+#include <screenkit/dev/DevBindings.h>
+
+#include "AndroidDiscovery.h"
+#endif
 
 #define SDL_MAIN_USE_CALLBACKS 1
 #include <SDL3/SDL_main.h>
@@ -69,6 +76,13 @@ struct LaunchOptions {
   int height = 0;
   std::string capture;
   std::string captureDelayMs;
+  // ScreenKit Go (runtime/dev): `package` is the launcher, `devClient` the
+  // development client, and `dev` a dev server to open at once.
+  bool go = false;
+  std::string devClient;
+  std::string dev;
+  std::string deviceId;
+  std::string deviceName;
 };
 
 /// argv as ScreenKitActivity.getArguments() builds it. argv[0] is SDL's
@@ -90,6 +104,16 @@ bool parseArguments(int argc, char* argv[], LaunchOptions& out, std::string& err
       out.capture = argv[++i];
     } else if (arg == "--capture-delay-ms" && hasValue) {
       out.captureDelayMs = argv[++i];
+    } else if (arg == "--go") {
+      out.go = true;
+    } else if (arg == "--dev-client" && hasValue) {
+      out.devClient = argv[++i];
+    } else if (arg == "--dev" && hasValue) {
+      out.dev = argv[++i];
+    } else if (arg == "--device-id" && hasValue) {
+      out.deviceId = argv[++i];
+    } else if (arg == "--device-name" && hasValue) {
+      out.deviceName = argv[++i];
     } else {
       error = "unknown launch argument \"" + arg + "\"";
       return false;
@@ -98,6 +122,17 @@ bool parseArguments(int argc, char* argv[], LaunchOptions& out, std::string& err
   if (out.package.empty()) {
     error = "no package to run: the APK bundles none, and no `package` intent extra named one";
     return false;
+  }
+  if (out.go) {
+#if SCREENKIT_DEV_CLIENT
+    if (out.devClient.empty()) {
+      error = "--go needs --dev-client: the APK carries no development client";
+      return false;
+    }
+#else
+    error = "this APK was built without the development client (SCREENKIT_DEV_CLIENT); build it with -Pscreenkit.go";
+    return false;
+#endif
   }
   return true;
 }
@@ -183,36 +218,36 @@ std::shared_ptr<Lifecycle> currentLifecycle() {
   return gLifecycle;
 }
 
-struct HostState {
+/// One runtime and what hangs off it. A plain launch has one for the life of
+/// the activity; ScreenKit Go replaces it whenever JS asks for another session
+/// (screenkit/Launch.h) -- the window stays, everything here goes.
+struct Session {
   std::shared_ptr<screenkit::Runtime> runtime;
   // The `<iframe>` instances this page has embedded (screenkit/Instance.h):
-  // ticked with the page, and terminated before the activity returns.
+  // ticked with the page, and terminated before the session ends.
   std::shared_ptr<screenkit::InstanceRegistry> instances;
   // Remote, keyboard and gamepad input. Destroyed before the runtime shuts
   // down, so no key event is queued to a JS thread that is going away.
   std::unique_ptr<screenkit::InputRouter> input;
   // Window size changes, as `resize` at `window`. Destroyed with `input`.
   std::unique_ptr<screenkit::ViewportEvents> viewport;
-  SDL_Window* window = nullptr;
   // The GL surface, owned by the runtime's `gl` and its frame hook. Reached on
   // the JS thread around the background (leaveScreen, returnToScreen).
   std::weak_ptr<screenkit::gfx::GlSurface> surface;
-  std::shared_ptr<Lifecycle> lifecycle = std::make_shared<Lifecycle>();
   // Set on the JS thread by window.close() (runtime/js/dom-shim.js,
   // __screenkitClose); read by SDL_AppIterate.
   std::shared_ptr<std::atomic<bool>> closeRequested = std::make_shared<std::atomic<bool>>(false);
-  // The app bundle evaluates on this thread, not in SDL_AppInit, as on tvOS:
+  // Whether the last frame swapped (startGraphics): the first that does is the
+  // app's first picture, and the splash comes down for it (dismissSplash).
+  std::shared_ptr<std::atomic<bool>> painted = std::make_shared<std::atomic<bool>>(false);
+  // The app bundle evaluates on this thread, not on SDL's, as on tvOS:
   // evaluation blocks its caller until the JS thread answers, and SDL's main
   // thread has to keep serving the activity meanwhile.
   std::thread bundleThread;
   std::atomic<bool> bundleDone{false};
   screenkit::EvalResult bundleResult;
 
-  ~HostState() {
-    {
-      std::lock_guard<std::mutex> lock(gLifecycleMutex);
-      if (gLifecycle == lifecycle) gLifecycle.reset();
-    }
+  ~Session() {
     input.reset();
     viewport.reset();
     // Every instance is terminated -- thread joined, heap and GL freed -- before
@@ -221,15 +256,60 @@ struct HostState {
     if (instances) screenkit::terminateInstances(*instances);
     // shutdown() cancels an evaluation still in flight, which releases the
     // bundle thread, and destroys the GL surface on the JS thread -- so the
-    // window it was created over can go after it.
+    // window it was created over can go after it, or take the next session.
     if (runtime) runtime->shutdown();
     if (bundleThread.joinable()) bundleThread.join();
-    // The players went with the runtime; no plane is placed in a window that
-    // is going away.
+    // The players went with the runtime.
     screenkit::media::clearVideoHost();
+  }
+};
+
+struct HostState {
+  LaunchOptions options;
+  SDL_Window* window = nullptr;
+  std::shared_ptr<Lifecycle> lifecycle = std::make_shared<Lifecycle>();
+  std::unique_ptr<Session> session;
+  // What asks for another session in this window (screenkit/Launch.h), and
+  // what runs now: Home is the bundled package, Open a target in its place.
+  std::shared_ptr<screenkit::LaunchController> launch = std::make_shared<screenkit::LaunchController>();
+  screenkit::LaunchRequest current{screenkit::LaunchRequest::Kind::Home, {}};
+  // The splash (ScreenKitActivity.showSplash) is down: once, for the first
+  // session's first painted frame.
+  bool splashDismissed = false;
+#if SCREENKIT_DEV_CLIENT
+  // ScreenKit Go: the development session every runtime shares.
+  std::shared_ptr<screenkit::DevSession> dev;
+#endif
+
+  ~HostState() {
+    {
+      std::lock_guard<std::mutex> lock(gLifecycleMutex);
+      if (gLifecycle == lifecycle) gLifecycle.reset();
+    }
+    session.reset();
     if (window != nullptr) SDL_DestroyWindow(window);
   }
 };
+
+// The running host's launch queue, for a request that arrives from Java (a
+// `dev` intent extra to ScreenKit Go).
+std::mutex gLaunchMutex;
+std::weak_ptr<screenkit::LaunchController> gLaunch;  // guarded by gLaunchMutex
+
+/// In development (ScreenKit Go) the dev client reports its own failures on
+/// screen and the launcher is a menu away, so a failure does not end the app.
+bool developing(const HostState& state) {
+#if SCREENKIT_DEV_CLIENT
+  return state.dev != nullptr;
+#else
+  (void)state;
+  return false;
+#endif
+}
+
+bool isDevServerUrl(const std::string& target) {
+  return target.rfind("http://", 0) == 0 || target.rfind("https://", 0) == 0;
+}
 
 /// Window + GL surface + `gl` global, in that order. ES 3 first: WebGL2 needs
 /// it, and a device that has it gets it. A device without an ES 3 config fails
@@ -238,7 +318,29 @@ struct HostState {
 /// try is ES 2, the WebGL1 path a Raspberry Pi 3 takes. (Asking for ES 2 on an
 /// ES 3 device does not get ES 2: EGL answers with the newest compatible
 /// version, which is why ES 3 is not simply the only request.)
-bool openWindowAndGraphics(HostState& state, const LaunchOptions& options, std::string& error) {
+/// The GL surface over the window `state` already has, for `session`. What a
+/// session after the first one does: the window keeps the GLES version the first
+/// one settled on.
+bool attachGraphics(HostState& state, Session& session, std::string& error) {
+  int pixelWidth = 1920;
+  int pixelHeight = 1080;
+  SDL_GetWindowSizeInPixels(state.window, &pixelWidth, &pixelHeight);
+  const int fixedWidth = state.options.width > 0 ? state.options.width : pixelWidth;
+  const int fixedHeight = state.options.height > 0 ? state.options.height : pixelHeight;
+  if (!startGraphics(session.runtime, state.window, pixelWidth, pixelHeight, fixedWidth, fixedHeight, error,
+                     &session.surface, session.painted)) {
+    return false;
+  }
+  screenkit::media::VideoHost host;
+  host.window = state.window;
+  host.drawableWidth = fixedWidth;
+  host.drawableHeight = fixedHeight;
+  screenkit::media::setVideoHost(host);
+  return true;
+}
+
+bool openWindowAndGraphics(HostState& state, Session& session, std::string& error) {
+  const LaunchOptions& options = state.options;
   for (const int major : {3, 2}) {
     screenkit::gfx::GlSurface::prepareWindowAttributes();
     SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, major);
@@ -252,8 +354,8 @@ bool openWindowAndGraphics(HostState& state, const LaunchOptions& options, std::
       SDL_GetWindowSizeInPixels(state.window, &pixelWidth, &pixelHeight);
       const int fixedWidth = options.width > 0 ? options.width : pixelWidth;
       const int fixedHeight = options.height > 0 ? options.height : pixelHeight;
-      if (startGraphics(state.runtime, state.window, pixelWidth, pixelHeight, fixedWidth, fixedHeight, error,
-                        &state.surface)) {
+      if (startGraphics(session.runtime, state.window, pixelWidth, pixelHeight, fixedWidth, fixedHeight, error,
+                        &session.surface, session.painted)) {
         // Where a <video>'s plane goes: beneath SDL's surface, measured in the
         // fixed-size drawable the frame is drawn at (media/MediaPlayer.h). The
         // Java player scales it into the window as the present does.
@@ -271,6 +373,23 @@ bool openWindowAndGraphics(HostState& state, const LaunchOptions& options, std::
     if (major == 3) screenkit::log(screenkit::LogLevel::Warn, kTag, error + " -- trying GLES 2");
   }
   return false;
+}
+
+/// The app has presented its first frame: take the activity's splash down. On
+/// SDL's thread, which is a Java thread, and through the activity object, so
+/// neither attaching the JS thread nor FindClass's class-loader trap arises.
+void dismissSplash() {
+  auto* env = static_cast<JNIEnv*>(SDL_GetAndroidJNIEnv());
+  auto activity = static_cast<jobject>(SDL_GetAndroidActivity());
+  if (env == nullptr || activity == nullptr) return;
+  jclass type = env->GetObjectClass(activity);
+  jmethodID method = env->GetMethodID(type, "dismissSplash", "()V");
+  if (method != nullptr) {
+    env->CallVoidMethod(activity, method);
+  }
+  if (env->ExceptionCheck()) env->ExceptionClear();
+  env->DeleteLocalRef(type);
+  env->DeleteLocalRef(activity);
 }
 
 /// `window.close()` ends the app: the activity finishes, as a TV app leaving to
@@ -374,6 +493,81 @@ void paceFrames(SDL_Window* window) {
   SDL_SetHint(SDL_HINT_MAIN_CALLBACK_RATE, std::to_string(rate).c_str());
 }
 
+
+/// A runtime in the window: created, given graphics (the window too, the first
+/// time), the prelude and `path`, whose evaluation then runs on the session's
+/// bundle thread. Blocks on the JS thread for the prelude, so the first call --
+/// from SDL_AppInit -- is made before `started` is set (see Lifecycle).
+bool startSession(HostState& state, const std::string& path, std::string& error) {
+  auto session = std::make_unique<Session>();
+  screenkit::RuntimeConfig config;
+  config.name = kTag;
+  // This page may embed `<iframe>` instances; each of those is given no registry
+  // of its own, which is what makes nesting one level deep.
+  session->instances = screenkit::makeInstanceRegistry();
+  screenkit::setInstanceEnvironment(*session->instances, state.options.domShim);
+  config.instances = session->instances;
+#if SCREENKIT_DEV_CLIENT
+  if (state.dev) config.extensions.push_back(screenkit::devBindings(state.dev));
+#endif
+  session->runtime = screenkit::Runtime::create(config);
+  if (!session->runtime) {
+    error = "runtime failed to start";
+    return false;
+  }
+  session->input = std::make_unique<screenkit::InputRouter>(session->runtime);
+  session->viewport = std::make_unique<screenkit::ViewportEvents>(session->runtime);
+  // Input and `resize` follow focus: the focused browsing context is the one
+  // that hears from the remote and from the window.
+  session->input->setFocusTarget(screenkit::focusTarget(*session->instances));
+
+  // The package gate, before anything is evaluated. A refusal at launch ends
+  // SDL_main, and SDL's activity finishes when it returns.
+  LaunchTarget target;
+  if (!resolveLaunch(session->runtime, path, target, error)) return false;
+
+  const bool attached = state.window == nullptr ? openWindowAndGraphics(state, *session, error)
+                                                : attachGraphics(state, *session, error);
+  if (!attached) return false;
+
+  // Published as soon as there is something to pause and a drawable to let go
+  // of: the activity can be backgrounded while the shim, the gate and the
+  // bundle are still going, and the Java side calls in from there.
+  state.lifecycle->runtime = session->runtime;
+  state.lifecycle->surface = session->surface;
+  {
+    std::lock_guard<std::mutex> lock(gLifecycleMutex);
+    gLifecycle = state.lifecycle;
+  }
+
+  // After the graphics bootstrap, before the app bundle. Fatal on failure.
+  if (!evaluateDomShim(session->runtime, state.options.domShim, error)) return false;
+  installCloseHook(session->runtime, session->closeRequested);
+  if (!setAssetRoot(session->runtime, target.assetRoot, error)) return false;
+
+  screenkit::log(screenkit::LogLevel::Log, kTag,
+                 "hermes bytecode version " + std::to_string(screenkit::Runtime::hermesBytecodeVersion()) +
+                     ", loading " + target.bundle);
+
+  Session* launched = session.get();
+  launched->bundleThread = std::thread([launched, bundle = target.bundle] {
+    launched->bundleResult = launched->runtime->evaluateBundle(bundle);
+    if (launched->bundleResult.ok) announceDocumentLoaded(launched->runtime);
+    launched->bundleDone.store(true);
+  });
+  state.session = std::move(session);
+  return true;
+}
+
+/// What the current session runs: the bundled package (ScreenKit Go's is the
+/// launcher), a package another one opened, or -- with the development client
+/// -- the dev client against a dev server.
+std::string targetFor(const HostState& state) {
+  if (state.current.kind != screenkit::LaunchRequest::Kind::Open) return state.options.package;
+  if (isDevServerUrl(state.current.target)) return developing(state) ? state.options.devClient : std::string();
+  return state.current.target;
+}
+
 }  // namespace
 
 SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
@@ -390,12 +584,12 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     return SDL_APP_FAILURE;
   }
 
-  LaunchOptions options;
   std::string error;
-  if (!parseArguments(argc, argv, options, error)) {
+  if (!parseArguments(argc, argv, state->options, error)) {
     screenkit::log(screenkit::LogLevel::Error, kTag, error);
     return SDL_APP_FAILURE;
   }
+  const LaunchOptions& options = state->options;
 
   warmIntl();
 
@@ -405,68 +599,30 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
     if (!options.captureDelayMs.empty()) setenv("SCREENKIT_CAPTURE_DELAY_MS", options.captureDelayMs.c_str(), 1);
   }
 
-  screenkit::RuntimeConfig config;
-  config.name = kTag;
-  // This page may embed `<iframe>` instances; each of those is given no registry
-  // of its own, which is what makes nesting one level deep.
-  state->instances = screenkit::makeInstanceRegistry();
-  screenkit::setInstanceEnvironment(*state->instances, options.domShim);
-  config.instances = state->instances;
-  state->runtime = screenkit::Runtime::create(config);
-  if (!state->runtime) {
-    screenkit::log(screenkit::LogLevel::Error, kTag, "runtime failed to start");
-    return SDL_APP_FAILURE;
+  // ScreenKit Go: one development session for the activity's life, starting in
+  // the launcher -- or at once in a dev server an intent named.
+#if SCREENKIT_DEV_CLIENT
+  if (options.go) {
+    state->dev = std::make_shared<screenkit::DevSession>(state->launch, std::string(), /*hasLauncher=*/true);
+    state->dev->setDirectory(screenkit::android::serverDirectory());
+    state->dev->setDevice({options.deviceId, options.deviceName, "android"});
+    if (!options.dev.empty()) {
+      state->current = {screenkit::LaunchRequest::Kind::Open, options.dev};
+      state->dev->enter(options.dev);
+    }
+    screenkit::log(screenkit::LogLevel::Log, kTag,
+                   "ScreenKit Go: " + (options.dev.empty() ? std::string("launcher") : options.dev));
   }
-  state->input = std::make_unique<screenkit::InputRouter>(state->runtime);
-  state->viewport = std::make_unique<screenkit::ViewportEvents>(state->runtime);
-  // Input and `resize` follow focus: the focused browsing context is the one
-  // that hears from the remote and from the window.
-  state->input->setFocusTarget(screenkit::focusTarget(*state->instances));
-
-  // The package gate, before a window exists and before anything is evaluated.
-  // A refusal ends SDL_main, and SDL's activity finishes when it returns.
-  LaunchTarget target;
-  if (!resolveLaunch(state->runtime, options.package, target, error)) {
-    screenkit::log(screenkit::LogLevel::Error, kTag, error);
-    return SDL_APP_FAILURE;
-  }
-
-  if (!openWindowAndGraphics(*state, options, error)) {
-    screenkit::log(screenkit::LogLevel::Error, kTag, error);
-    return SDL_APP_FAILURE;
-  }
-
-  // Published as soon as there is something to pause and a drawable to let go
-  // of: the activity can be backgrounded while the shim, the gate and the
-  // bundle are still going, and the Java side calls in from there.
-  state->lifecycle->runtime = state->runtime;
-  state->lifecycle->surface = state->surface;
+#endif
   {
-    std::lock_guard<std::mutex> lock(gLifecycleMutex);
-    gLifecycle = state->lifecycle;
+    std::lock_guard<std::mutex> lock(gLaunchMutex);
+    gLaunch = state->launch;
   }
 
-  // After the graphics bootstrap, before the app bundle. Fatal on failure.
-  if (!evaluateDomShim(state->runtime, options.domShim, error)) {
+  if (!startSession(*state, targetFor(*state), error)) {
     screenkit::log(screenkit::LogLevel::Error, kTag, error);
     return SDL_APP_FAILURE;
   }
-  installCloseHook(state->runtime, state->closeRequested);
-  if (!setAssetRoot(state->runtime, target.assetRoot, error)) {
-    screenkit::log(screenkit::LogLevel::Error, kTag, error);
-    return SDL_APP_FAILURE;
-  }
-
-  screenkit::log(screenkit::LogLevel::Log, kTag,
-                 "hermes bytecode version " + std::to_string(screenkit::Runtime::hermesBytecodeVersion()) +
-                     ", loading " + target.bundle);
-
-  HostState* launched = state.get();
-  launched->bundleThread = std::thread([launched, bundle = target.bundle] {
-    launched->bundleResult = launched->runtime->evaluateBundle(bundle);
-    if (launched->bundleResult.ok) announceDocumentLoaded(launched->runtime);
-    launched->bundleDone.store(true);
-  });
 
   // Nothing on the main thread waits on the JS thread from here on, so a return
   // can be left to SDL_AppIterate.
@@ -479,23 +635,49 @@ SDL_AppResult SDL_AppInit(void** appstate, int argc, char* argv[]) {
 
 SDL_AppResult SDL_AppIterate(void* appstate) {
   auto* state = static_cast<HostState*>(appstate);
-  if (state == nullptr || !state->runtime) return SDL_APP_FAILURE;
+  if (state == nullptr || !state->session || !state->session->runtime) return SDL_APP_FAILURE;
+  Session& session = *state->session;
 
   // A bundle that threw while evaluating, or a failure the app reported later,
-  // ends the app, whatever it still has scheduled.
-  if (state->bundleDone.load() && state->bundleThread.joinable()) {
-    state->bundleThread.join();
-    if (!state->bundleResult.ok) {
-      screenkit::log(screenkit::LogLevel::Error, kTag, state->bundleResult.error);
-      return SDL_APP_FAILURE;
+  // ends the app, whatever it still has scheduled -- except in ScreenKit Go,
+  // where the dev client reports its own failures on screen and the launcher is
+  // a menu away.
+  if (session.bundleDone.load() && session.bundleThread.joinable()) {
+    session.bundleThread.join();
+    if (!session.bundleResult.ok) {
+      screenkit::log(screenkit::LogLevel::Error, kTag, session.bundleResult.error);
+      if (!developing(*state)) return SDL_APP_FAILURE;
     }
   }
-  if (appFailed(state->runtime)) return SDL_APP_FAILURE;
+  if (!developing(*state) && appFailed(session.runtime)) return SDL_APP_FAILURE;
 
   // window.close(): the activity finishes, as any TV app leaving does.
-  if (state->closeRequested->exchange(false)) {
+  if (session.closeRequested->exchange(false)) {
     screenkit::log(screenkit::LogLevel::Log, kTag, "window.close(): finishing");
     return SDL_APP_SUCCESS;
+  }
+
+  // Another session, in the same window (screenkit/Launch.h): in ScreenKit Go a
+  // restart, a dev server the launcher (or a terminal, or an intent) opened, or
+  // back to the launcher.
+  if (std::optional<screenkit::LaunchRequest> next = state->launch->takeRequest()) {
+    if (next->kind != screenkit::LaunchRequest::Kind::Restart) state->current = *next;
+    const bool home = state->current.kind == screenkit::LaunchRequest::Kind::Home;
+#if SCREENKIT_DEV_CLIENT
+    if (state->dev) state->dev->enter(home ? std::string() : state->current.target);
+#endif
+    screenkit::log(screenkit::LogLevel::Log, kTag,
+                   std::string(next->kind == screenkit::LaunchRequest::Kind::Restart ? "restart" : "switch") +
+                       " -> " + (home ? std::string("home") : state->current.target));
+    state->session.reset();
+    std::string error;
+    const std::string target = targetFor(*state);
+    if (target.empty() || !startSession(*state, target, error)) {
+      screenkit::log(screenkit::LogLevel::Error, kTag,
+                     target.empty() ? "cannot open " + state->current.target + ": no development client" : error);
+      return SDL_APP_FAILURE;
+    }
+    return SDL_APP_CONTINUE;
   }
 
   if (state->lifecycle->returnPending.exchange(false)) returnToScreen(*state->lifecycle);
@@ -503,17 +685,21 @@ SDL_AppResult SDL_AppIterate(void* appstate) {
   // The frame tick that services requestAnimationFrame. The present happens on
   // the JS thread at the end of that frame -- see startGraphics. An idle app is
   // not finished: a TV UI that has drawn its screen waits for the remote.
-  state->input->tick(SDL_GetTicksNS());
+  session.input->tick(SDL_GetTicksNS());
   const double tickMs = static_cast<double>(SDL_GetTicksNS()) / 1.0e6;
   // Every live instance, then this page. A paused instance ignores the tick
   // itself, so a launcher with frozen tiles pays for a loop over a vector.
-  if (state->instances) {
+  if (session.instances) {
     for (const std::shared_ptr<screenkit::Instance>& instance :
-         screenkit::liveInstances(*state->instances)) {
+         screenkit::liveInstances(*session.instances)) {
       instance->tickFrame(tickMs);
     }
   }
-  state->runtime->tickFrame(tickMs);
+  session.runtime->tickFrame(tickMs);
+  if (!state->splashDismissed && session.painted->load(std::memory_order_relaxed)) {
+    state->splashDismissed = true;
+    dismissSplash();
+  }
   return SDL_APP_CONTINUE;
 }
 
@@ -548,8 +734,9 @@ SDL_AppResult SDL_AppEvent(void* appstate, SDL_Event* event) {
     default:
       break;
   }
-  if (state->input && state->input->handleEvent(*event)) return SDL_APP_CONTINUE;
-  if (state->viewport && state->viewport->handleEvent(*event)) return SDL_APP_CONTINUE;
+  if (!state->session) return SDL_APP_CONTINUE;
+  if (state->session->input && state->session->input->handleEvent(*event)) return SDL_APP_CONTINUE;
+  if (state->session->viewport && state->session->viewport->handleEvent(*event)) return SDL_APP_CONTINUE;
   return SDL_APP_CONTINUE;
 }
 
@@ -620,6 +807,37 @@ JNIEXPORT void JNICALL Java_dev_screenkit_host_ScreenKitActivity_nativeReturnToS
   // SDL's loop starts.
   returnToScreen(*lifecycle, /*bindNow=*/false);
   lifecycle->returnPending.store(true);
+}
+
+// ---- ScreenKit Go, from Java ---------------------------------------------------
+//
+// ScreenKitActivity forwards a `dev` extra that arrives while ScreenKit Go is
+// already running. LAN discovery's JNI half is runtime/dev/android.
+
+/// A `dev` extra on an intent to the running app: open that dev server. Only
+/// with the development client; a release APK never calls this.
+JNIEXPORT void JNICALL Java_dev_screenkit_host_ScreenKitActivity_nativeOpenDevServer(JNIEnv* env, jclass,
+                                                                                    jstring url) {
+  std::string target;
+  if (url != nullptr) {
+    const char* chars = env->GetStringUTFChars(url, nullptr);
+    if (chars != nullptr) {
+      target = chars;
+      env->ReleaseStringUTFChars(url, chars);
+    }
+  }
+#if SCREENKIT_DEV_CLIENT
+  std::shared_ptr<screenkit::LaunchController> launch;
+  {
+    std::lock_guard<std::mutex> lock(gLaunchMutex);
+    launch = gLaunch.lock();
+  }
+  if (launch && isDevServerUrl(target)) {
+    launch->requestOpen(target);
+    return;
+  }
+#endif
+  screenkit::log(screenkit::LogLevel::Warn, kTag, "not ScreenKit Go, or not started yet: ignoring dev " + target);
 }
 
 }  // extern "C"

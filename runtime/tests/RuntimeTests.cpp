@@ -2,6 +2,7 @@
 //
 // One case per row of the spec's I/O & edge-case matrix, plus the version pin.
 // Each case is registered with CTest separately so a failure names the row.
+#include <algorithm>
 #include <limits>
 #include <cmath>
 #include <atomic>
@@ -10,6 +11,7 @@
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <filesystem>
 #include <fstream>
 #include <functional>
 #include <map>
@@ -30,6 +32,13 @@
 #include <screenkit/Instance.h>
 #include <screenkit/Runtime.h>
 #include <screenkit/Viewport.h>
+#if SCREENKIT_DEV_CLIENT
+#include <screenkit/dev/DevBindings.h>
+#endif
+
+#ifndef SCREENKIT_AUDIO_FIXTURE_DIR
+#define SCREENKIT_AUDIO_FIXTURE_DIR "fixtures/audio"
+#endif
 
 #include "gfx/VendoredWebGL.h"
 #include "gfx/FrameStats.h"
@@ -1259,8 +1268,9 @@ void domCanvasCreate() {
            std::string("true,true,http://www.w3.org/1999/xhtml,true,true,false,http://www.w3.org/2000/svg,svg:rect,rect"));
 
   // <video> is a media element over the platform's player (AVPlayer here), so
-  // canPlayType answers for what it plays; <audio> plays nothing and answers ""
-  // for every type, as a browser says for a format it cannot play.
+  // canPlayType answers for what it plays. <audio> plays through the same
+  // player, so it answers the same way: "" for Ogg, which AVFoundation does not
+  // play, and "maybe" for MP4 audio.
   CHECK_EQ(domEval(runtime,
                    "var v = document.createElement('video'), a = document.createElement('audio');"
                    "[v instanceof HTMLVideoElement, v instanceof HTMLMediaElement, a instanceof HTMLAudioElement,"
@@ -1268,7 +1278,7 @@ void domCanvasCreate() {
                    " JSON.stringify(v.canPlayType('video/mp4; codecs=\"avc1.42E01E\"')),"
                    " JSON.stringify(a.canPlayType('audio/ogg')), JSON.stringify(a.canPlayType('audio/mp4')),"
                    " v.HAVE_NOTHING, HTMLMediaElement.HAVE_ENOUGH_DATA, v.tagName].join(',');"),
-           std::string("true,true,true,\"maybe\",\"\",\"probably\",\"\",\"\",0,4,VIDEO"));
+           std::string("true,true,true,\"maybe\",\"\",\"probably\",\"\",\"maybe\",0,4,VIDEO"));
 }
 
 // --- matrix row: GL handoff -----------------------------------------------------
@@ -1748,14 +1758,16 @@ void domIdentityAndAbsence() {
       std::string("undefined,undefined,undefined,undefined,undefined,undefined,undefined,RangeError,TypeError"));
   // The video player's (spec-video-player.md): no MediaSource -- a player that
   // needs it must feature-detect and find it missing, @screenkit/shaka runs
-  // instead -- no EME (DRM is configured through the Shaka layer), no Web Audio,
-  // no picture-in-picture, and no rendering of captions.
+  // instead -- no EME (DRM is configured through the Shaka layer), no
+  // picture-in-picture, and no rendering of captions. Web Audio exists
+  // (audio-* rows) but not under its old prefixed name, so a page that tries
+  // webkitAudioContext first still finds the standard one.
   CHECK_EQ(domEval(runtime,
       "var v = document.createElement('video');"
       "[typeof MediaSource, typeof ManagedMediaSource, typeof SourceBuffer, typeof MediaKeys,"
       " typeof navigator.requestMediaKeySystemAccess, typeof AudioContext, typeof webkitAudioContext,"
       " typeof v.requestPictureInPicture, typeof v.captureStream, typeof v.setMediaKeys, v.srcObject].join(',');"),
-      std::string("undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,undefined,"));
+      std::string("undefined,undefined,undefined,undefined,undefined,function,undefined,undefined,undefined,undefined,"));
   // M9's `<iframe>` (spec-m9-iframe-instances): an Instance, not a document this
   // page can reach into -- the other side is a separate runtime with a heap of
   // its own -- and no transfer at all, because nothing can be moved between two
@@ -7614,9 +7626,9 @@ run(async function () {
 )JS");
   checkTranscript(got,
       std::string(NET_PER_PLATFORM(
-          "canPlayType mp4=maybe hls=maybe dash= avc=probably audio=\"\"\n",
-          "canPlayType mp4=maybe hls=maybe dash=maybe avc=probably audio=\"\"\n",
-          "canPlayType mp4=maybe hls=maybe dash=maybe avc=probably audio=\"\"\n")) +
+          "canPlayType mp4=maybe hls=maybe dash= avc=probably audio=\"maybe\"\n",
+          "canPlayType mp4=maybe hls=maybe dash=maybe avc=probably audio=\"maybe\"\n",
+          "canPlayType mp4=maybe hls=maybe dash=maybe avc=probably audio=\"maybe\"\n")) +
       "empty: networkState=0 readyState=0 paused=true duration=NaN\n"
       "src: true networkState=2\n"
       "ready: loadstart,durationchange,loadedmetadata,loadeddata,canplay,canplaythrough readyState=4 duration=10 currentSrc=true\n"
@@ -9341,7 +9353,9 @@ void iframeSandbox() {
   // these tokens appears in the unknown-token warning's own list, so matching a
   // token name alone would pass with the message it is about deleted.
   CHECK(capture.has(screenkit::LogLevel::Warn, "unknown sandbox token \"allow-nonsense\""));
-  CHECK(capture.has(screenkit::LogLevel::Warn, "accepted and reserved"));
+  // allow-storage gates __screenkit.storage now (storage-sandboxed), so it is
+  // no longer announced as reserved.
+  CHECK(!capture.has(screenkit::LogLevel::Warn, "accepted and reserved"));
   domEval(host.runtime, "f.remove(); f = null;");
   tickTree(host, 2);
 
@@ -10217,6 +10231,887 @@ void canvasRefused() {
            std::string("threw"));
 }
 
+// --- development: absent unless a host adds it ------------------------------
+
+/// A runtime nobody gave the dev bindings -- every release run, and every
+/// build without runtime/dev -- has no `__screenkit.dev`, and the shim's document keeps its own address.
+// --- Web Audio (bindings/Audio.h, dom-shim.js "Audio") ---------------------------------
+// Every audio row runs on SDL's `disk` driver: the mix is written to a file the
+// row can read back instead of to the speakers, at real-time pace, so the
+// suite is silent and the output is checkable. Set before the first
+// AudioContext of the process opens the device.
+
+std::string useDiskAudio(const char* row) {
+  const std::string path = (std::filesystem::temp_directory_path() /
+                            (std::string("screenkit-") + row + "-" + std::to_string(::getpid()) + ".raw"))
+                               .string();
+  ::setenv("SDL_AUDIO_DRIVER", "disk", 1);
+  ::setenv("SDL_AUDIO_DISK_OUTPUT_FILE", path.c_str(), 1);
+  return path;
+}
+
+const char* kAudioPrelude = R"JS(
+globalThis.__r = [];
+globalThis.__done = false;
+function log(line) { __r.push(String(line)); }
+function run(body) {
+  body().then(function () { __done = true; },
+              function (e) { log('THREW ' + (e && e.name) + ': ' + (e && e.message) + '\n' + (e && e.stack)); __done = true; });
+}
+function sleep(ms) { return new Promise(function (resolve) { setTimeout(resolve, ms); }); }
+function until(test, ms) {
+  var deadline = Date.now() + (ms || 10000);
+  return new Promise(function (resolve, reject) {
+    (function poll() {
+      if (test()) return resolve();
+      if (Date.now() > deadline) return reject(new Error('timed out waiting'));
+      setTimeout(poll, 10);
+    })();
+  });
+}
+// A 16-bit PCM WAV file of `samples` (-1..1), as an ArrayBuffer.
+function wav(samples, rate, channels) {
+  var data = samples.length * 2, b = new DataView(new ArrayBuffer(44 + data)), o = 0;
+  function str(t) { for (var i = 0; i < t.length; i++) b.setUint8(o++, t.charCodeAt(i)); }
+  str('RIFF'); b.setUint32(o, 36 + data, true); o += 4; str('WAVEfmt ');
+  b.setUint32(o, 16, true); o += 4; b.setUint16(o, 1, true); o += 2; b.setUint16(o, channels, true); o += 2;
+  b.setUint32(o, rate, true); o += 4; b.setUint32(o, rate * channels * 2, true); o += 4;
+  b.setUint16(o, channels * 2, true); o += 2; b.setUint16(o, 16, true); o += 2;
+  str('data'); b.setUint32(o, data, true); o += 4;
+  for (var i = 0; i < samples.length; i++) { b.setInt16(o, Math.round(samples[i] * 32767), true); o += 2; }
+  return b.buffer;
+}
+function peak(a) { var m = 0; for (var i = 0; i < a.length; i++) m = Math.max(m, Math.abs(a[i])); return m; }
+function constant(ctx, value, seconds, channels) {
+  var b = ctx.createBuffer(channels || 1, Math.round(48000 * seconds), 48000);
+  for (var c = 0; c < b.numberOfChannels; c++) b.getChannelData(c).fill(value);
+  return b;
+}
+)JS";
+
+std::shared_ptr<screenkit::Runtime> audioRuntime() {
+  auto runtime = domRuntime();
+  if (!runtime) return nullptr;
+  domEval(runtime, kAudioPrelude);
+  return runtime;
+}
+
+/// A fixture file as a JS expression evaluating to its ArrayBuffer.
+std::string audioFixtureJs(const char* name) {
+  std::ifstream in(std::string(SCREENKIT_AUDIO_FIXTURE_DIR) + "/" + name, std::ios::binary);
+  std::vector<unsigned char> bytes((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  CHECK(!bytes.empty());
+  std::string out = "new Uint8Array([";
+  for (size_t i = 0; i < bytes.size(); ++i) {
+    if (i) out += ',';
+    out += std::to_string(bytes[i]);
+  }
+  return out + "]).buffer";
+}
+
+// --- audio: the context, its clock and its states --------------------------------------
+void audioContext() {
+  useDiskAudio("context");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var c = new AudioContext();
+  log([typeof AudioContext, c instanceof BaseAudioContext, c instanceof EventTarget, c.state, c.sampleRate,
+       c.destination instanceof AudioDestinationNode, c.destination.numberOfInputs,
+       typeof webkitAudioContext, typeof OfflineAudioContext, typeof c.createOscillator,
+       typeof c.createBiquadFilter, typeof c.createAnalyser, typeof AudioWorkletNode,
+       typeof c.createScriptProcessor, typeof c.audioWorklet].join(','));
+  var g = c.createGain(), p = c.createStereoPanner(), s = c.createBufferSource();
+  log([g instanceof GainNode, g instanceof AudioNode, g.gain instanceof AudioParam, g.gain.value,
+       p.pan.minValue, p.pan.maxValue, s instanceof AudioScheduledSourceNode, s.playbackRate.value,
+       s.detune.value, s.loop, g.connect(p) === p].join(','));
+  var t0 = c.currentTime;
+  await sleep(400);
+  log('advances ' + (c.currentTime - t0 > 0.15));
+  var changes = 0;
+  c.onstatechange = function () { changes++; };
+  await c.suspend();
+  log(c.state);
+  var s0 = c.currentTime;
+  await sleep(400);
+  log('stands ' + (Math.abs(c.currentTime - s0) < 0.05));
+  await c.resume();
+  log(c.state);
+  await sleep(50);
+  log('statechange ' + changes);
+  await c.close();
+  log(c.state);
+  try { await c.resume(); } catch (e) { log(e.name); }
+});
+)JS");
+  checkTranscript(got,
+                  "function,true,true,running,48000,true,1,undefined,function,function,function,function,undefined,"
+                  "undefined,undefined\n"
+                  "true,true,true,1,-1,1,true,1,0,false,true\n"
+                  "advances true\nsuspended\nstands true\nrunning\nstatechange 2\nclosed\nInvalidStateError");
+}
+
+// --- audio: decodeAudioData, WAV / MP3 / Ogg Vorbis -------------------------------------
+void audioDecode() {
+  useDiskAudio("decode");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  const std::string fixtures = "globalThis.MP3 = " + audioFixtureJs("tone.mp3") +
+                               "; globalThis.OGG = " + audioFixtureJs("tone.ogg") + "; 'x';";
+  domEval(runtime, fixtures.c_str());
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var c = new AudioContext();
+  var w = await c.decodeAudioData(wav([0, 0.5, -0.5, 0.25, 0, -0.25], 22050, 2));
+  log(['wav', w instanceof AudioBuffer, w.numberOfChannels, w.sampleRate, w.length,
+       Array.from(w.getChannelData(0)).map(function (v) { return v.toFixed(2); }).join(' '),
+       Array.from(w.getChannelData(1)).map(function (v) { return v.toFixed(2); }).join(' ')].join(' '));
+  // A 0.25 s, 440 Hz tone: ffmpeg's sine at amplitude 1/8, then -6 dB, so a
+  // peak of 0.0625 (fixtures/audio/README.md).
+  var m = await c.decodeAudioData(MP3);
+  log(['mp3', m.numberOfChannels, m.sampleRate, m.duration > 0.2 && m.duration < 0.4,
+       peak(m.getChannelData(0)).toFixed(2)].join(' '));
+  var o = await new Promise(function (resolve, reject) { c.decodeAudioData(OGG, resolve, reject); });
+  log(['ogg', o.numberOfChannels, o.sampleRate, o.duration > 0.2 && o.duration < 0.4,
+       peak(o.getChannelData(1)).toFixed(2)].join(' '));
+  var called = '';
+  try {
+    await c.decodeAudioData(new Uint8Array([1, 2, 3, 4, 5, 6, 7, 8]).buffer, null,
+                            function (e) { called = e.name; });
+  } catch (e) {
+    log(['bad', e.name, e instanceof DOMException, called].join(' '));
+  }
+  try { await c.decodeAudioData('not a buffer'); } catch (e) { log(e.name); }
+});
+)JS");
+  checkTranscript(got,
+                  "wav true 2 22050 3 0.00 -0.50 0.00 0.50 0.25 -0.25\n"
+                  "mp3 1 44100 true 0.06\n"
+                  "ogg 2 44100 true 0.05\n"
+                  "bad EncodingError true EncodingError\n"
+                  "TypeError");
+}
+
+// --- audio: the graph folds to the right samples ---------------------------------------
+// A mono 0.5 through gain 0.5 and a pan hard left is 0.25 on the left and
+// nothing on the right; a source connected to nothing is not heard at all. Read
+// back from what the disk driver wrote.
+void audioMix() {
+  const std::string path = useDiskAudio("mix");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var c = new AudioContext();
+  var g = c.createGain(), p = c.createStereoPanner();
+  g.gain.value = 0.5;
+  p.pan.value = -1;
+  var s = c.createBufferSource();
+  s.buffer = constant(c, 0.5, 0.4);
+  s.connect(g).connect(p).connect(c.destination);
+  var stray = c.createBufferSource();
+  stray.buffer = constant(c, 0.9, 0.4);
+  var ended = 0;
+  s.onended = function () { ended++; };
+  s.start();
+  stray.start();
+  await until(function () { return ended === 1; });
+  await sleep(200);
+  log('played');
+});
+)JS");
+  checkTranscript(got, "played");
+  runtime->shutdown();
+  std::ifstream in(path, std::ios::binary);
+  std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const size_t frames = raw.size() / (sizeof(float) * 2);
+  const float* f = reinterpret_cast<const float*>(raw.data());
+  size_t quarter = 0;
+  float maxLeft = 0, maxRight = 0;
+  for (size_t i = 0; i < frames; ++i) {
+    maxLeft = std::max(maxLeft, std::fabs(f[i * 2]));
+    maxRight = std::max(maxRight, std::fabs(f[i * 2 + 1]));
+    if (std::fabs(f[i * 2] - 0.25f) < 0.005f) ++quarter;
+  }
+  // 0.4 s at 48 kHz is 19200 frames of 0.25; allow the edges.
+  CHECK(quarter > 17000 && quarter < 21000);
+  CHECK(maxLeft < 0.26f);
+  CHECK(maxRight < 0.005f);
+  if (!(quarter > 17000 && quarter < 21000) || !(maxLeft < 0.26f) || !(maxRight < 0.005f)) {
+    std::fprintf(stderr, "  %zu frames, %zu at 0.25, max left %.4f, max right %.4f\n", frames, quarter, maxLeft,
+                 maxRight);
+  }
+  std::remove(path.c_str());
+}
+
+// --- audio: ended, stop() and loops ---------------------------------------------------
+void audioEnded() {
+  useDiskAudio("ended");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var c = new AudioContext();
+  function source(seconds) {
+    var s = c.createBufferSource();
+    s.buffer = constant(c, 0.1, seconds);
+    s.connect(c.destination);
+    s.ended = 0;
+    s.addEventListener('ended', function (e) { s.ended++; s.event = e; });
+    return s;
+  }
+  var a = source(0.1), t0 = Date.now();
+  a.start();
+  await until(function () { return a.ended > 0; });
+  var took = Date.now() - t0;
+  await sleep(100);
+  log(['natural', a.ended, took >= 70 && took < 1500, a.event.type, a.event.isTrusted, a.event.target === a].join(' '));
+  var b = source(5);
+  b.start();
+  b.stop(c.currentTime + 0.1);
+  t0 = Date.now();
+  await until(function () { return b.ended > 0; });
+  log(['stopped', b.ended, Date.now() - t0 < 1500].join(' '));
+  var l = source(0.05);
+  l.loop = true;
+  l.start();
+  await sleep(400);
+  log('loop ' + l.ended);
+  l.stop();
+  await until(function () { return l.ended > 0; });
+  log('loop stopped ' + l.ended);
+  var d = source(1);
+  try { d.stop(); } catch (e) { log('stop first: ' + e.name); }
+  d.start();
+  try { d.start(); } catch (e) { log('start twice: ' + e.name); }
+  d.stop();
+  var late = source(0.1);
+  late.start();
+  late.onended = function () { log('onended too'); };
+  await until(function () { return late.ended > 0; });
+});
+)JS");
+  checkTranscript(got,
+                  "natural 1 true ended true true\nstopped 1 true\nloop 0\nloop stopped 1\n"
+                  "stop first: InvalidStateError\nstart twice: InvalidStateError\nonended too");
+}
+
+// --- audio: a paused runtime is silent and its clock stands ------------------------------
+void audioRuntimePause() {
+  useDiskAudio("pause");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  domEval(runtime,
+          "globalThis.ac = new AudioContext(); globalThis.src = ac.createBufferSource();"
+          "src.buffer = constant(ac, 0.1, 0.6); src.connect(ac.destination);"
+          "globalThis.over = 0; src.onended = function () { over++; };"
+          "src.start(); 'x';");
+  waitForJs(runtime, "ac.currentTime > 0.1");
+  const double before = std::atof(domEval(runtime, "String(ac.currentTime);").c_str());
+  runtime->pause();
+  std::this_thread::sleep_for(std::chrono::milliseconds(1500));
+  runtime->resume();
+  std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  const double after = std::atof(domEval(runtime, "String(ac.currentTime);").c_str());
+  // Running through the pause would have moved it 1.5 s, and the 0.6 s source
+  // would have ended inside it.
+  CHECK(after - before < 0.5);
+  if (!(after - before < 0.5)) std::fprintf(stderr, "  advanced %.2f s across a 1.5 s pause\n", after - before);
+  CHECK_EQ(domEval(runtime, "String(over) + ' ' + ac.state;"), std::string("0 running"));
+  waitForJs(runtime, "over === 1");
+}
+
+// --- audio: shutdown -----------------------------------------------------------------
+// Voices still playing when the runtime goes deliver nothing afterwards, and a
+// later runtime in the same process gets a working context.
+void audioShutdown() {
+  useDiskAudio("shutdown");
+  {
+    auto runtime = audioRuntime();
+    if (!runtime) return;
+    domEval(runtime,
+            "var c = new AudioContext(); for (var i = 0; i < 8; i++) {"
+            "  var s = c.createBufferSource(); s.buffer = constant(c, 0.05, 0.01 + i * 0.02);"
+            "  s.loop = i % 2 === 0; s.connect(c.destination); s.start(); }"
+            "c.decodeAudioData(wav([0, 0.1, 0.2], 8000, 1)); 'x';");
+    std::this_thread::sleep_for(std::chrono::milliseconds(100));
+    runtime->shutdown();
+    std::this_thread::sleep_for(std::chrono::milliseconds(500));
+  }
+  auto again = audioRuntime();
+  if (!again) return;
+  const std::string got = netTranscript(again, R"JS(
+run(async function () {
+  var c = new AudioContext();
+  var s = c.createBufferSource();
+  s.buffer = await c.decodeAudioData(wav([0, 0.1, 0.2, 0.1], 8000, 1));
+  s.connect(c.destination);
+  var ended = false;
+  s.onended = function () { ended = true; };
+  s.start();
+  await until(function () { return ended; });
+  log('a later runtime plays');
+});
+)JS");
+  checkTranscript(got, "a later runtime plays");
+}
+
+// --- audio: every node, rendered offline and checked against the spec's math -----------
+const char* kOfflinePrelude = R"JS(
+function render(seconds, channels, build, rate) {
+  rate = rate || 48000;
+  var c = new OfflineAudioContext(channels || 1, Math.round(rate * seconds), rate);
+  var keep = build(c);
+  return c.startRendering().then(function (b) { b.keep = keep; return b; });
+}
+function rms(a, from, to) {
+  var s = 0; from = from || 0; to = to || a.length;
+  for (var i = from; i < to; i++) s += a[i] * a[i];
+  return Math.sqrt(s / (to - from));
+}
+// Periods per second between the first and last upward zero crossing of the
+// last half.
+function frequency(a, rate) {
+  var first = -1, last = -1, n = 0;
+  for (var i = (a.length >> 1) + 1; i < a.length; i++) {
+    if (a[i - 1] < 0 && a[i] >= 0) {
+      var at = i - 1 + a[i - 1] / (a[i - 1] - a[i]);
+      if (first < 0) first = at;
+      last = at;
+      n++;
+    }
+  }
+  return (n - 1) / ((last - first) / rate);
+}
+function constantBuffer(c, values) {
+  var b = c.createBuffer(values.length, c.length, c.sampleRate);
+  for (var ch = 0; ch < values.length; ch++) b.getChannelData(ch).fill(values[ch]);
+  return b;
+}
+function impulse(c) {
+  var b = c.createBuffer(1, c.length, c.sampleRate);
+  b.getChannelData(0)[0] = 1;
+  return b;
+}
+function play(c, buffer, into) {
+  var s = c.createBufferSource();
+  s.buffer = buffer;
+  s.connect(into || c.destination);
+  s.start();
+  return s;
+}
+function firstNonZero(a) { for (var i = 0; i < a.length; i++) if (Math.abs(a[i]) > 1e-6) return i; return -1; }
+)JS";
+
+void audioGraphNodes() {
+  useDiskAudio("nodes");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  domEval(runtime, kOfflinePrelude);
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var b = await render(0.5, 1, function (c) {
+    var o = c.createOscillator(); o.frequency.value = 1000; o.connect(c.destination); o.start();
+  });
+  var x = b.getChannelData(0);
+  log(['sine', Math.round(frequency(x, 48000)), peak(x).toFixed(2), rms(x).toFixed(3)].join(' '));
+  b = await render(0.5, 1, function (c) {
+    var o = new OscillatorNode(c, { type: 'square', frequency: 500 }); o.connect(c.destination); o.start();
+  });
+  x = b.getChannelData(0);
+  // Normalized to a peak of 1, Gibbs overshoot included: the plateau is lower.
+  log(['square', Math.round(frequency(x, 48000)), peak(x) > 0.9 && peak(x) <= 1.0001, rms(x) > 0.75].join(' '));
+  b = await render(0.5, 1, function (c) {
+    var w = c.createPeriodicWave(new Float32Array([0, 0, 0]), new Float32Array([0, 0, 1]));
+    var o = c.createOscillator(); o.setPeriodicWave(w); o.frequency.value = 300; o.connect(c.destination); o.start();
+    return o.type;
+  });
+  log(['custom', b.keep, Math.round(frequency(b.getChannelData(0), 48000))].join(' '));
+
+  // A 1 kHz low-pass passes 100 Hz and stops 5 kHz.
+  function filtered(f) {
+    return render(0.5, 1, function (c) {
+      var o = c.createOscillator(); o.frequency.value = f;
+      var q = new BiquadFilterNode(c, { type: 'lowpass', frequency: 1000 });
+      o.connect(q).connect(c.destination); o.start();
+      var mag = new Float32Array(1), phase = new Float32Array(1);
+      q.getFrequencyResponse(new Float32Array([f]), mag, phase);
+      return mag[0];
+    });
+  }
+  var low = await filtered(100), high = await filtered(5000);
+  log(['lowpass', (rms(low.getChannelData(0), 12000) / Math.SQRT1_2).toFixed(2),
+       (rms(high.getChannelData(0), 12000) / Math.SQRT1_2).toFixed(2), low.keep.toFixed(2), high.keep.toFixed(2)].join(' '));
+
+  b = await render(0.1, 1, function (c) {
+    var d = c.createDelay(1); d.delayTime.value = 0.01; play(c, impulse(c), d); d.connect(c.destination);
+  });
+  log('delay ' + firstNonZero(b.getChannelData(0)));
+
+  b = await render(0.1, 1, function (c) {
+    var w = c.createWaveShaper(); w.curve = new Float32Array([0, 0.5, 1]);
+    play(c, constantBuffer(c, [0]), w); w.connect(c.destination);
+  });
+  log('shaper ' + b.getChannelData(0)[100].toFixed(2));
+
+  b = await render(0.1, 1, function (c) {
+    var v = c.createConvolver(); v.normalize = false;
+    var ir = c.createBuffer(1, 3, c.sampleRate); ir.getChannelData(0).set([0, 0, 0.5]);
+    v.buffer = ir;
+    play(c, impulse(c), v); v.connect(c.destination);
+  });
+  x = b.getChannelData(0);
+  log(['convolver', firstNonZero(x), x[2].toFixed(2)].join(' '));
+
+  b = await render(0.1, 2, function (c) {
+    var split = c.createChannelSplitter(2), merge = c.createChannelMerger(2);
+    play(c, constantBuffer(c, [0.25, 0.75]), split);
+    split.connect(merge, 0, 1); split.connect(merge, 1, 0); merge.connect(c.destination);
+  });
+  log(['swap', b.getChannelData(0)[100].toFixed(2), b.getChannelData(1)[100].toFixed(2)].join(' '));
+
+  b = await render(0.5, 1, function (c) {
+    var k = c.createDynamicsCompressor();
+    var o = c.createOscillator(); o.frequency.value = 200; o.connect(k).connect(c.destination); o.start();
+    return k;
+  });
+  log(['compressor', b.keep.reduction < -6].join(' '));
+
+  b = await render(0.1, 2, function (c) {
+    var p = new PannerNode(c, { positionZ: -2 });   // straight ahead, two units away
+    play(c, constantBuffer(c, [1]), p); p.connect(c.destination);
+  });
+  log(['panner', b.getChannelData(0)[200].toFixed(3), b.getChannelData(1)[200].toFixed(3)].join(' '));
+
+  b = await render(0.1, 2, function (c) {
+    var k = c.createConstantSource(), p = c.createStereoPanner(); p.pan.value = 1;
+    k.connect(p).connect(c.destination); k.start();
+  });
+  log(['stereo', b.getChannelData(0)[100].toFixed(2), b.getChannelData(1)[100].toFixed(2)].join(' '));
+
+  b = await render(0.1, 1, function (c) {
+    var f = c.createIIRFilter([0.5, 0.5], [1]);
+    play(c, constantBuffer(c, [1]), f); f.connect(c.destination);
+  });
+  x = b.getChannelData(0);
+  log(['iir', x[0].toFixed(2), x[1].toFixed(2)].join(' '));
+});
+)JS");
+  checkTranscript(got,
+                  "sine 1000 1.00 0.707\n"
+                  "square 500 true true\n"
+                  "custom custom 600\n"
+                  // Q is in dB for a low-pass: Q 1 resonates a little.
+                  "lowpass 1.01 0.04 1.01 0.04\n"
+                  "delay 480\n"
+                  "shaper 0.50\n"
+                  "convolver 2 0.50\n"
+                  "swap 0.75 0.25\n"
+                  "compressor true\n"
+                  "panner 0.354 0.354\n"
+                  "stereo 0.00 1.00\n"
+                  "iir 0.50 1.00");
+}
+
+// --- audio: AudioParam automation, sample-accurate, and modulation -----------------------
+void audioParamAutomation() {
+  useDiskAudio("automation");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  domEval(runtime, kOfflinePrelude);
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  // A ConstantSource's offset is the param, read straight out at 3000 Hz.
+  function automate(seconds, fn) {
+    return render(seconds, 1, function (c) {
+      var k = c.createConstantSource(); fn(k.offset, c); k.connect(c.destination); k.start(); return k;
+    }, 3000);
+  }
+  var b = await automate(1, function (p) { p.setValueAtTime(0, 0); p.linearRampToValueAtTime(1, 1); });
+  var x = b.getChannelData(0);
+  log(['linear', x[750].toFixed(3), x[1500].toFixed(3), x[2250].toFixed(3)].join(' '));
+  b = await automate(1, function (p) { p.setValueAtTime(1, 0); p.exponentialRampToValueAtTime(0.01, 1); });
+  x = b.getChannelData(0);
+  log(['exponential', x[1500].toFixed(3)].join(' '));
+  b = await automate(1, function (p) { p.setValueAtTime(1, 0); p.setTargetAtTime(0, 0, 0.1); });
+  x = b.getChannelData(0);
+  log(['target', x[300].toFixed(3), x[600].toFixed(3)].join(' '));
+  b = await automate(1, function (p) { p.setValueCurveAtTime(new Float32Array([0, 1, 0]), 0, 1); });
+  x = b.getChannelData(0);
+  log(['curve', x[750].toFixed(2), x[1500].toFixed(2), x[2250].toFixed(2)].join(' '));
+  b = await automate(1, function (p) { p.value = 0.25; p.setValueAtTime(0.75, 0.5); });
+  x = b.getChannelData(0);
+  log(['step', x[1499].toFixed(2), x[1500].toFixed(2)].join(' '));
+  b = await automate(1, function (p) {
+    p.setValueAtTime(0, 0); p.linearRampToValueAtTime(1, 1); p.cancelAndHoldAtTime(0.5);
+  });
+  x = b.getChannelData(0);
+  log(['hold', x[2999].toFixed(2)].join(' '));
+
+  // Modulation: a ConstantSource of 0.5 drives a gain whose own value is 0.
+  b = await render(0.1, 1, function (c) {
+    var g = c.createGain(); g.gain.value = 0;
+    var m = c.createConstantSource(); m.offset.value = 0.5; m.connect(g.gain); m.start();
+    play(c, constantBuffer(c, [1]), g); g.connect(c.destination);
+  });
+  log('modulated ' + b.getChannelData(0)[100].toFixed(2));
+
+  var c = new OfflineAudioContext(1, 300, 3000);
+  var k = c.createConstantSource();
+  k.offset.setValueAtTime(0, 0);
+  k.offset.linearRampToValueAtTime(1, 0.1);
+  log(['getter', k.offset.value, k.offset.defaultValue, k.offset.automationRate].join(' '));
+});
+)JS");
+  checkTranscript(got,
+                  "linear 0.250 0.500 0.750\n"
+                  "exponential 0.100\n"
+                  "target 0.368 0.135\n"
+                  "curve 0.50 1.00 0.50\n"
+                  "step 0.25 0.75\n"
+                  "hold 0.50\n"
+                  "modulated 0.50\n"
+                  "getter 0 1 a-rate");
+}
+
+// --- audio: feedback through a DelayNode, and a cycle without one ------------------------
+void audioCycle() {
+  useDiskAudio("cycle");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  domEval(runtime, kOfflinePrelude);
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var b = await render(0.1, 1, function (c) {
+    var g = c.createGain(), d = c.createDelay(1);
+    g.gain.value = 0.5; d.delayTime.value = 0.01;
+    play(c, impulse(c), g);
+    g.connect(d); d.connect(g); d.connect(c.destination);
+  });
+  var x = b.getChannelData(0);
+  log(['echoes', firstNonZero(x), x[480].toFixed(3), x[960].toFixed(3), x[1440].toFixed(3)].join(' '));
+  b = await render(0.1, 1, function (c) {
+    var a = c.createGain(), z = c.createGain();
+    play(c, constantBuffer(c, [1]), a);
+    a.connect(z); z.connect(a); z.connect(c.destination);
+  });
+  log('no delay ' + peak(b.getChannelData(0)));
+});
+)JS");
+  checkTranscript(got, "echoes 480 0.500 0.250 0.125\nno delay 0");
+}
+
+// --- audio: AnalyserNode -------------------------------------------------------------
+void audioAnalyser() {
+  useDiskAudio("analyser");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  domEval(runtime, kOfflinePrelude);
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var a;
+  await render(0.25, 1, function (c) {
+    a = c.createAnalyser(); a.fftSize = 2048; a.smoothingTimeConstant = 0;
+    var o = c.createOscillator(); o.frequency.value = 1500; o.connect(a); a.connect(c.destination); o.start();
+  });
+  var t = new Float32Array(a.fftSize);
+  a.getFloatTimeDomainData(t);
+  var bytes = new Uint8Array(a.frequencyBinCount);
+  a.getByteFrequencyData(bytes);
+  var floats = new Float32Array(a.frequencyBinCount);
+  a.getFloatFrequencyData(floats);
+  // The byte data clamps at maxDecibels, so the peak is found in the floats.
+  var best = 0;
+  for (var i = 1; i < floats.length; i++) if (floats[i] > floats[best]) best = i;
+  var bt = new Uint8Array(a.fftSize);
+  a.getByteTimeDomainData(bt);
+  log([a.frequencyBinCount, peak(t).toFixed(2), best, bytes[best] > 200, floats[best] > floats[10] + 60,
+       Math.max.apply(null, bt) >= 250, Math.min.apply(null, bt) <= 2].join(' '));
+  try { a.fftSize = 1000; } catch (e) { log(e.name); }
+});
+)JS");
+  // 1500 Hz in 2048 bins of 48 kHz: bin 64.
+  checkTranscript(got, "1024 1.00 64 true true true true\nIndexSizeError");
+}
+
+// --- audio: <audio>, and an element routed into the graph --------------------------------
+void audioElement() {
+  const std::string path = useDiskAudio("element");
+  auto f = netFixture();
+  if (!f.ok) return;
+  auto runtime = shakaRuntime(f);
+  if (!runtime) return;
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var a = new Audio(MEDIA + '/audio/tone.mp3');
+  log([a instanceof HTMLAudioElement, a.preload, a.canPlayType('audio/mpeg') !== ''].join(' '));
+  var seen = [];
+  ['loadedmetadata', 'play', 'playing', 'pause', 'ended'].forEach(function (t) {
+    a.addEventListener(t, function () { seen.push(t); });
+  });
+  await a.play();
+  await until(function () { return a.currentTime > 0.3; }, 10000);
+  a.pause();
+  await until(function () { return seen.indexOf('pause') >= 0; });
+  log(['paused', a.paused, Math.abs(a.duration - 1.5) < 0.1].join(' '));
+  a.currentTime = 1.2;
+  await a.play();
+  await until(function () { return a.ended; }, 10000);
+  log(seen.filter(function (t, i) { return seen.indexOf(t) === i; }).join(','));
+
+  // Routed into Web Audio: the graph plays the element's file.
+  var c = new AudioContext();
+  var w = new Audio(MEDIA + '/audio/tone.wav');
+  var node = c.createMediaElementSource(w);
+  log([node instanceof MediaElementAudioSourceNode, node.mediaElement === w].join(' '));
+  try { c.createMediaElementSource(w); } catch (e) { log(e.name); }
+  node.connect(c.destination);
+  await w.play();
+  await until(function () { return w.ended; }, 10000);
+  await sleep(300);
+  log('routed played');
+});
+)JS");
+  checkTranscript(got,
+                  "true auto true\n"
+                  "paused true true\n"
+                  // play() before the metadata: `play` first, as a browser fires it.
+                  "play,loadedmetadata,playing,pause,ended\n"
+                  "true true\n"
+                  "InvalidStateError\n"
+                  "routed played");
+  runtime->shutdown();
+  // The routed element went through the graph to the device: a 440 Hz tone
+  // in the disk driver's output, not silence.
+  std::ifstream in(path, std::ios::binary);
+  std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const size_t frames = raw.size() / (sizeof(float) * 2);
+  const float* s = reinterpret_cast<const float*>(raw.data());
+  double sum = 0;
+  for (size_t i = 0; i < frames; ++i) sum += static_cast<double>(s[i * 2]) * s[i * 2];
+  const double rms = frames ? std::sqrt(sum / static_cast<double>(frames)) : 0;
+  CHECK(rms > 0.05);
+  if (!(rms > 0.05)) std::fprintf(stderr, "  routed element: %zu frames, rms %.4f\n", frames, rms);
+  std::remove(path.c_str());
+}
+
+// --- Storage: localStorage persists, sessionStorage does not -------------------------
+// The file backend, in a directory of the row's own (SCREENKIT_STORAGE_DIR), so
+// the suite never touches a real store.
+std::string useStorageDir(const char* row) {
+  const std::string dir = (std::filesystem::temp_directory_path() /
+                           (std::string("screenkit-storage-") + row + "-" + std::to_string(::getpid())))
+                              .string();
+  std::filesystem::remove_all(dir);
+  ::setenv("SCREENKIT_STORAGE_DIR", dir.c_str(), 1);
+  return dir;
+}
+
+void storageLocal() {
+  const std::string dir = useStorageDir("local");
+  {
+    auto runtime = domRuntime();
+    if (!runtime) return;
+    CHECK_EQ(domEval(runtime,
+        "localStorage.setItem('level', 3); localStorage.best = '1:02'; localStorage.setItem('x', 'gone');"
+        "localStorage.removeItem('x'); sessionStorage.setItem('s', 'kept for now');"
+        "[localStorage instanceof Storage, localStorage.length, localStorage.getItem('level'), typeof localStorage.getItem('level'),"
+        " localStorage.best, localStorage.getItem('missing'), localStorage.key(0), localStorage.key(1), localStorage.key(2),"
+        " Object.keys(localStorage).join('+'), 'best' in localStorage, __screenkit.storage.where()].join(',');"),
+        std::string("true,2,3,string,1:02,,level,best,,level+best,true,file (SCREENKIT_STORAGE_DIR)"));
+    // Over the quota: QuotaExceededError, and nothing changes.
+    CHECK_EQ(domEval(runtime,
+        "var big = new Array(__screenkit.storage.quota() + 2).join('z');"
+        "var name = ''; try { localStorage.setItem('big', big); } catch (e) { name = e.name + ':' + (e instanceof DOMException); }"
+        "[name, localStorage.length, localStorage.getItem('big')].join(',');"),
+        std::string("QuotaExceededError:true,2,"));
+    CHECK_EQ(domEval(runtime, "delete localStorage.best; localStorage.length + ',' + localStorage.best;"),
+             std::string("1,undefined"));
+  }
+  // A new runtime in the same process -- as after a restart -- sees the store;
+  // sessionStorage starts empty.
+  {
+    auto runtime = domRuntime();
+    if (!runtime) return;
+    CHECK_EQ(domEval(runtime, "[localStorage.length, localStorage.getItem('level'), sessionStorage.length].join(',');"),
+             std::string("1,3,0"));
+    CHECK_EQ(domEval(runtime, "localStorage.clear(); localStorage.length;"), std::string("0"));
+  }
+  {
+    auto runtime = domRuntime();
+    if (!runtime) return;
+    CHECK_EQ(domEval(runtime, "String(localStorage.length);"), std::string("0"));
+  }
+  std::filesystem::remove_all(dir);
+  ::unsetenv("SCREENKIT_STORAGE_DIR");
+}
+
+// A sandboxed <iframe> without allow-storage: no localStorage, as in a browser.
+void storageSandboxed() {
+  useStorageDir("sandboxed");
+  screenkit::RuntimeConfig config = testConfig();
+  config.sandbox.sandboxed = true;
+  config.sandbox.allowStorage = false;
+  auto runtime = screenkit::Runtime::create(config);
+  CHECK(runtime != nullptr);
+  if (!runtime || !installDomShim(runtime)) return;
+  auto got = runtime->evaluateSource(
+      "var n = ''; try { localStorage; } catch (e) { n = e.name; }"
+      "[n, typeof __screenkit.storage, sessionStorage.length].join(',');", "sandboxed.js");
+  CHECK(got.ok);
+  CHECK_EQ(got.value, std::string("SecurityError,undefined,0"));
+  ::unsetenv("SCREENKIT_STORAGE_DIR");
+}
+
+#if defined(__APPLE__)
+// The default Apple backend: NSUserDefaults, surviving the runtime.
+void storageUserDefaults() {
+  ::unsetenv("SCREENKIT_STORAGE_DIR");
+  {
+    auto runtime = domRuntime();
+    if (!runtime) return;
+    CHECK_EQ(domEval(runtime, "localStorage.clear(); localStorage.setItem('row', 'storage-user-defaults');"
+                              "__screenkit.storage.where();"),
+             std::string("NSUserDefaults"));
+  }
+  auto runtime = domRuntime();
+  if (!runtime) return;
+  CHECK_EQ(domEval(runtime, "var v = localStorage.getItem('row'); localStorage.clear(); v;"),
+           std::string("storage-user-defaults"));
+}
+#endif
+
+void devAbsent() {
+  auto runtime = screenkit::Runtime::create(testConfig());
+  CHECK(runtime != nullptr);
+  if (!runtime || !installDomShim(runtime)) return;
+  auto absent = runtime->evaluateSource(
+      "typeof __screenkit.dev + '|' + location.origin + '|' + location.href", "absent.js");
+  CHECK(absent.ok);
+  CHECK_EQ(absent.value, std::string("undefined|screenkit://|screenkit:/"));
+}
+
+#if SCREENKIT_DEV_CLIENT
+// --- the development client (runtime/dev) -------------------------------------
+
+screenkit::RuntimeConfig devConfig(const std::shared_ptr<screenkit::DevSession>& session) {
+  screenkit::RuntimeConfig config = testConfig();
+  config.extensions.push_back(screenkit::devBindings(session));
+  return config;
+}
+
+std::shared_ptr<screenkit::DevSession> devSession(std::string serverUrl, bool hasLauncher = false) {
+  return std::make_shared<screenkit::DevSession>(std::make_shared<screenkit::LaunchController>(),
+                                                 std::move(serverUrl), hasLauncher);
+}
+
+/// `__screenkit.dev`: evaluate hands back a module's function, a syntax error is
+/// a catchable error naming the URL, restart reaches the host once, and the
+/// cache belongs to the session -- a second runtime on it reads what the first
+/// stored.
+void devBindings() {
+  auto session = devSession("http://localhost:5173/");
+  auto first = screenkit::Runtime::create(devConfig(session));
+  CHECK(first != nullptr);
+  if (!first) return;
+
+  auto url = first->evaluateSource("__screenkit.dev.serverUrl", "url.js");
+  CHECK(url.ok);
+  CHECK_EQ(url.value, std::string("http://localhost:5173/"));
+
+  auto run = first->evaluateSource(
+      "var f = __screenkit.dev.evaluate('(function (a, b) { return a + b; })', 'http://localhost:5173/src/add.js');"
+      "String(f(2, 3))",
+      "evaluate.js");
+  CHECK(run.ok);
+  CHECK_EQ(run.value, std::string("5"));
+
+  auto bad = first->evaluateSource(
+      "var m = 'no error';"
+      "try { __screenkit.dev.evaluate('(function () {', 'http://localhost:5173/src/broken.js'); }"
+      "catch (e) { m = String(e.message); }"
+      "m",
+      "syntax.js");
+  CHECK(bad.ok);
+  CHECK(bad.value.find("broken.js") != std::string::npos);
+
+  CHECK(!session->launch()->takeRequest());
+  CHECK(first->evaluateSource("__screenkit.dev.restart()", "restart.js").ok);
+  auto restart = session->launch()->takeRequest();
+  CHECK(restart && restart->kind == screenkit::LaunchRequest::Kind::Restart);
+  CHECK(!session->launch()->takeRequest());
+
+  // open() asks for another server; a non-http URL is refused. home() without a
+  // launcher is refused, and there is nothing to ask for.
+  CHECK(first->evaluateSource("__screenkit.dev.open('http://10.0.0.2:5180/')", "open.js").ok);
+  auto opened = session->launch()->takeRequest();
+  CHECK(opened && opened->kind == screenkit::LaunchRequest::Kind::Open);
+  CHECK(opened && opened->target == "http://10.0.0.2:5180/");
+  auto refused = first->evaluateSource(
+      "var r = [];"
+      "try { __screenkit.dev.open('file:///etc/passwd'); } catch (e) { r.push('open refused'); }"
+      "try { __screenkit.dev.home(); } catch (e) { r.push('home refused'); }"
+      "r.join(',') + '|' + __screenkit.dev.hasLauncher",
+      "refused.js");
+  CHECK(refused.ok);
+  CHECK_EQ(refused.value, std::string("open refused,home refused|false"));
+  CHECK(!session->launch()->takeRequest());
+
+  CHECK(first->evaluateSource("__screenkit.dev.cache('module:/src/a.js', '{\"code\":\"x\"}');"
+                              "__screenkit.dev.cache('module:/src/b.js', 'b')", "cache.js").ok);
+  first->shutdown();
+
+  auto second = screenkit::Runtime::create(devConfig(session));
+  CHECK(second != nullptr);
+  if (!second) return;
+  auto kept = second->evaluateSource(
+      "__screenkit.dev.forget('module:/src/b.js');"
+      "__screenkit.dev.cached('module:/src/a.js') + '|' + typeof __screenkit.dev.cached('module:/src/b.js')",
+      "kept.js");
+  CHECK(kept.ok);
+  CHECK_EQ(kept.value, std::string("{\"code\":\"x\"}|undefined"));
+}
+
+/// ScreenKit Go's launcher: a session with a launcher and no server. The
+/// launcher's document keeps the package address (no serverUrl), and home()
+/// reaches the host.
+void devOpenHome() {
+  auto session = devSession(std::string(), /*hasLauncher=*/true);
+  auto runtime = screenkit::Runtime::create(devConfig(session));
+  CHECK(runtime != nullptr);
+  if (!runtime || !installDomShim(runtime)) return;
+  auto launcher = runtime->evaluateSource(
+      "typeof __screenkit.dev.serverUrl + '|' + __screenkit.dev.hasLauncher + '|' + location.origin", "launcher.js");
+  CHECK(launcher.ok);
+  CHECK_EQ(launcher.value, std::string("undefined|true|screenkit://"));
+  CHECK(runtime->evaluateSource("__screenkit.dev.home()", "home.js").ok);
+  auto home = session->launch()->takeRequest();
+  CHECK(home && home->kind == screenkit::LaunchRequest::Kind::Home);
+}
+
+/// In development the document is the dev server's: location is its URL, and
+/// a relative URL resolves against it, as in a browser tab on that server.
+void devLocation() {
+  auto session = devSession("http://192.168.1.20:5174/app/index.html");
+  auto runtime = screenkit::Runtime::create(devConfig(session));
+  CHECK(runtime != nullptr);
+  if (!runtime || !installDomShim(runtime)) return;
+  auto where = runtime->evaluateSource(
+      "[location.protocol, location.host, location.hostname, location.port, location.pathname, location.origin,"
+      " location.href, new URL('/fonts/a.png', location.href).href, new URL('b.png', location.href).href].join('|')",
+      "location.js");
+  CHECK(where.ok);
+  CHECK_EQ(where.value, std::string("http:|192.168.1.20:5174|192.168.1.20|5174|/app/|http://192.168.1.20:5174|"
+                                    "http://192.168.1.20:5174/app/|http://192.168.1.20:5174/fonts/a.png|"
+                                    "http://192.168.1.20:5174/app/b.png"));
+  // The fragment router still works over it.
+  auto hash = runtime->evaluateSource("location.hash = '#/x'; location.href", "hash.js");
+  CHECK(hash.ok);
+  CHECK_EQ(hash.value, std::string("http://192.168.1.20:5174/app/#/x"));
+}
+#endif
+
 const std::map<std::string, std::function<void()>>& cases() {
   static const std::map<std::string, std::function<void()>> kCases = {
       {"valid-bytecode", validBytecode},
@@ -10235,6 +11130,28 @@ const std::map<std::string, std::function<void()>>& cases() {
       {"console-levels", consoleLevels},
       {"bytecode-version-pin", bytecodeVersionPin},
       {"timers-ordering", timersOrdering},
+      {"dev-absent", devAbsent},
+      {"storage-local", storageLocal},
+      {"storage-sandboxed", storageSandboxed},
+#if defined(__APPLE__)
+      {"storage-user-defaults", storageUserDefaults},
+#endif
+      {"audio-context", audioContext},
+      {"audio-decode", audioDecode},
+      {"audio-mix", audioMix},
+      {"audio-ended", audioEnded},
+      {"audio-runtime-pause", audioRuntimePause},
+      {"audio-shutdown", audioShutdown},
+      {"audio-graph-nodes", audioGraphNodes},
+      {"audio-param-automation", audioParamAutomation},
+      {"audio-cycle", audioCycle},
+      {"audio-analyser", audioAnalyser},
+      {"audio-element", audioElement},
+#if SCREENKIT_DEV_CLIENT
+      {"dev-bindings", devBindings},
+      {"dev-location", devLocation},
+      {"dev-open-home", devOpenHome},
+#endif
       {"timers-cancel", timersCancel},
       {"timers-freeze", timersFreeze},
       {"missing-bundle", missingBundle},

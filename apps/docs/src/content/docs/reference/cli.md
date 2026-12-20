@@ -1,21 +1,249 @@
 ---
-title: screenkit bundle
-description: Turn a finished ScreenKit Vite build into a .skpkg package, and the manifest gate the host applies to it.
+title: The screenkit CLI
+description: init, dev, build, run, doctor and bundle -- each working through the bundler the app already uses.
 ---
 
 ```sh
-screenkit bundle [dist] [--out <package>]
+screenkit init          # add ScreenKit to an existing app
+screenkit dev           # the app's dev server, live in a ScreenKit window
+screenkit build         # the app's bundler + its ScreenKit config -> app.skpkg
+screenkit run macos     # build, then run the package in a ScreenKit window
+screenkit doctor        # check everything the others need
+screenkit bundle        # pack a finished build into a .skpkg
+```
+
+Every command except `bundle` starts by **detecting the bundler the project already uses**. It
+looks, in order, at a config file in the app's root (`vite.config.*`, `webpack.config.*`, or an
+esbuild build script that the `build` npm script runs), then at `package.json` dependencies, then at
+the `dev`/`build` scripts. Two bundlers at the same level is an error until `--bundler` picks one.
+ScreenKit runs the bundler resolved from your app, never one of its own.
+
+Today **Vite** (7 and 8) has an adapter. webpack and esbuild are detected and named, but not built
+yet.
+
+Exit status: `0` on success, `1` for a failure the command explains, `2` for a command line it
+cannot run as written.
+
+## screenkit init
+
+```sh
+screenkit init [--root <dir>] [--bundler <name>] [--force]
+```
+
+Writes the ScreenKit config for the detected bundler beside the app's own config. For Vite that is
+`vite.screenkit.config.js` (`.mjs` in a package without `"type": "module"`, `.ts` beside a
+TypeScript config):
+
+```js
+export default defineConfig(async (env) =>
+  mergeConfig(
+    { plugins: [screenkit()] },                // first: the Lightning fixes run before Blits' plugins
+    await loadAppConfig(appConfig, env),       // your config, minus a browser legacy() preset
+  ),
+)
+```
+
+It also adds the `screenkit:dev`, `screenkit:build` and `screenkit:run` scripts and any missing
+devDependencies (`@screenkit/cli`, `@screenkit/vite-plugin`, `@vitejs/plugin-legacy` on your Vite's
+major, `terser`). It appends `dist-screenkit/`, `app.skpkg/` and `app.skpkg.js` to `.gitignore`
+unless git already ignores them. Nothing that exists is changed; `--force` rewrites the config file
+only.
+
+## screenkit dev
+
+```sh
+screenkit dev [--size WxH] [--port <n>] [--no-window] [--host <path>] [--root <dir>]
+```
+
+Starts the app's `vite dev` with the ScreenKit config, listening on every interface, and opens
+`screenkit-host --window --dev <url>`. Closing the window or pressing Ctrl+C stops both.
+
+| What happens | How |
+|---|---|
+| First load | the window fetches the entry from `index.html` and runs the module graph through Vite's own `ModuleRunner` |
+| An edit | Vite invalidates what changed; a module that accepts HMR is updated in place, anything else restarts the app in a fresh runtime in the same window |
+| After a restart | only the modules Vite invalidated are sent again; the rest come from the window's cache |
+| An error | drawn on screen and logged; the next save recovers |
+| Server stopped | the window shows that it is waiting and retries every 2 s |
+| ⌘R | reloads |
+
+In dev the document's `location` is the dev server, so `fetch('/x')`, `new URL(src, location.href)`
+and relative assets all reach it, as in a browser tab. `--no-window` starts only the server, for a
+host on another device: `screenkit-host --window --dev http://<LAN address>:<port>/`.
+
+## screenkit build
+
+```sh
+screenkit build [--root <dir>] [--bundler <name>] [--mode <mode>] [--out <package>]
+```
+
+Runs the app's bundler with its ScreenKit config (`vite build`, output in `dist-screenkit/`), then
+[`bundle`](#screenkit-bundle). `--mode` defaults to `production`.
+
+### The app's identity, icons, splash and engine
+
+Every `screenkit build <platform>` reads the `screenkit` block of the app's `package.json`. A
+platform's own block (`screenkit.android`, `screenkit.linux`, ...) overrides the shared fields for
+that platform, and the command line overrides both.
+
+```json
+{
+  "version": "1.0.0",
+  "screenkit": {
+    "appId": "com.example.sudoku",
+    "name": "Sudoku",
+    "icon": "resources/icon.png",
+    "iconForeground": "resources/icon-foreground.png",
+    "splash": "resources/splash.png",
+    "backgroundColor": "#0f1420",
+    "engine": { "linux": "spidermonkey", "android": "hermes" },
+    "android": { "abis": ["arm64-v8a", "armeabi-v7a"] }
+  }
+}
+```
+
+| Field | Default | Meaning |
+|---|---|---|
+| `appId` | derived from `name` | what stores and devices know the app by: dotted segments, such as `com.example.sudoku` |
+| `name` | `productName`, then `name` | the name under the icon |
+| `icon` | the app's initial on `backgroundColor` | a square PNG, 1024x1024; every platform's sizes are made from it |
+| `iconForeground` | `icon`, shrunk into the safe zone | the mark alone on transparency, for icons the system shapes (Android's adaptive icons) |
+| `splash` | `icon`, centred on `backgroundColor` | a 2732x2732 PNG, centre-cropped to each screen; keep what matters in the middle |
+| `tvBanner` | `icon` on `backgroundColor` | the 16:9 Android TV banner |
+| `backgroundColor` | `#0b1020` | behind the icon and the splash |
+| `engine` | `spidermonkey` | `spidermonkey` (bytecode ahead of time, then JIT on the device) or `hermes` (bytecode ahead of time, no JIT); one value for every platform, or one per platform |
+
+Like `@capacitor/assets`, the build generates each platform's icons, banner and splash screen from
+these few images (`packages/cli/src/assets`, plain JavaScript, nothing native to install). The
+splash stays up from the tap until the app has drawn its first frame.
+
+**Engines.** tvOS and iOS allow no JIT, so they always run Hermes, and asking for SpiderMonkey there
+is an error. Everywhere else SpiderMonkey is the default. Where it is not built yet (today it is
+built for Linux arm64 only), a build that merely defaulted to it uses Hermes and says so; a build
+that asked for it by name stops. `--engine` overrides the app's setting.
+
+### screenkit build android
+
+```sh
+screenkit build android [--abi arm64-v8a,armeabi-v7a,x86_64] [--release] [--aab] [--engine <name>]
+                        [--app-id <id>] [--name <label>] [--icon <png>] [--splash <png>]
+                        [--version-name <v>] [--version-code <n>] [--keystore <path> --key-alias <alias>]
+                        [--android-out <dir>]
+```
+
+The same build, then the package inside the Android host, as an APK or (`--aab`) an App Bundle for
+Google Play: what `npx cap build android` is to Capacitor. The app is never compiled into the host;
+it rides along as `assets/screenkit/app.skpkg`.
+
+| Option | Default | Meaning |
+|---|---|---|
+| `--abi` | `screenkit.android.abis`, else all three | the CPU types to build: `arm64-v8a` (Android TV, Google TV, phones), `armeabi-v7a` (Fire TV and 32-bit sticks such as the Chromecast with Google TV HD), `x86_64` (Chromebooks, x86 boxes, the x86_64 emulator) |
+| `--release` | debug | minified with R8; signed with `--keystore`, otherwise unsigned (for Play App Signing) |
+| `--aab` | APK | an App Bundle (`.aab`) |
+| `--app-id`, `--name` | `screenkit.android`, then `screenkit` | the application id and the launcher name; two ids install side by side |
+| `--icon`, `--splash` | `screenkit.icon`, `screenkit.splash` | the source images |
+| `--version-name` / `--version-code` | `version`; `1.2.3` → `10203` | what the store and the device show and compare |
+| `--keystore`, `--key-alias` | none | release signing; the passwords come from `SCREENKIT_KEYSTORE_PASSWORD` (and `SCREENKIT_KEY_PASSWORD`), never the command line |
+| `--android-out` | `dist-android` | where the file goes: `<app-id>-<version>-<debug\|release>.apk` |
+
+The generated resources (launcher icons at every density, the adaptive icon, the TV banner, the
+splash) go to `node_modules/.cache/screenkit/android-res` and are laid over the host's own, which
+carry the same names. On Android 12 and later the system shows the app's icon on its colour first.
+
+It builds the runtime's own Gradle project (`runtime/android`) against the pinned Hermes and SDL
+AARs. It needs an Android SDK (`ANDROID_HOME`, or Android Studio's default location), CMake 3.24+
+and Ninja on `PATH`, and this repository's `runtime/`. After building, it checks that every ABI asked
+for is really in the output.
+
+### screenkit build macos
+
+```sh
+screenkit build macos [--arch arm64,x86_64] [--fullscreen]
+```
+
+A Mac app, `dist-macos/<name>.app`: the package, the prelude and the icon (`AppIcon.icns`, generated) in
+`Contents/Resources`, Hermes and SDL in `Contents/Frameworks`, so it runs on any Mac on macOS 12 or later
+with nothing installed. One build tree per CPU (`runtime/build/app-macos-<arch>`, shared by every app),
+joined with `lipo` into a universal app unless `--arch` names one. Opened from the Finder it runs its
+package in a window named for the app, or fullscreen with `--fullscreen` (`screenkit.macos.fullscreen`).
+It is signed ad hoc: to give it to others, sign it with a Developer ID and notarize it.
+
+### screenkit build tvos, screenkit build ios
+
+```sh
+screenkit build tvos|ios [--device --sign <identity> --profile <app.mobileprovision>]
+```
+
+An `.app` for the simulator in `dist-<platform>/`, or, with `--device`, one signed with your identity and
+provisioning profile plus an `.ipa` for Apple Configurator, Xcode's Devices window or Transporter. The icons
+(on tvOS the layered App Icon at 400x240 and 1280x768, and the top shelf images), the launch screen
+(`UILaunchScreen`: the colour and the splash) are an asset catalog generated from the app's images and
+compiled with `actool`. Always Hermes: Apple allows no JIT. iOS opens in landscape.
+
+### screenkit build linux
+
+```sh
+screenkit build linux [--arch x86_64,arm64,armhf] [--window]
+```
+
+A self-contained folder and a `.tar.gz` per CPU in `dist-linux/`: the host with its own SDL3 and SDL3_ttf
+(built from pinned sources) and engine, the package, a launcher script named for the app id, and a
+`.desktop` file with icons. EGL/GLES, OpenSSL and the media stack (libvlc) come from the system. Each CPU
+is built in Docker (`tools/linux/build.sh`, Debian 12, so glibc 2.36 or newer); a CPU other than the
+build machine's runs under QEMU. SpiderMonkey is the engine where it is built (arm64 today), Hermes
+elsewhere.
+
+### screenkit build windows
+
+```sh
+screenkit build windows --host <dir>
+```
+
+A folder and a `.zip` in `dist-windows/`: the host renamed `<name>.exe`, its DLLs, the package and
+`app.ico`. The runtime has no Windows host yet, so `--host` names a Windows build of `screenkit-host`
+to assemble the app around; without one the command says so and stops.
+
+## screenkit run
+
+```sh
+screenkit run macos [--size WxH] [--no-build] [--host <path>] [build options]
+```
+
+Builds, then runs `app.skpkg` in a ScreenKit window: the release path, exactly what a device runs.
+An entry module that throws or rejects is reported as such (the host exits 65). `--no-build` runs the
+existing package as it is.
+
+**Which host:** `--host <path>`, then `SCREENKIT_HOST`, then inside the ScreenKit repository the one
+CMake built (`runtime/build/macos/screenkit-host`).
+
+## screenkit doctor
+
+```sh
+screenkit doctor [--root <dir>] [--bundler <name>] [--host <path>]
+```
+
+Checks, in order: Node 20 or newer; the detected bundler and its adapter; for Vite, Vite 7 or 8,
+`@screenkit/vite-plugin`, `@vitejs/plugin-legacy` on the same major as Vite, `terser`, and that the
+ScreenKit config resolves with every plugin's config hooks run; the runtime version; the bytecode
+version the pinned `hermesc` emits; and that the host answers `--bytecode-version` with the same
+number. Each failure has a one-line fix. Exits 1 if anything would stop a build or a run.
+
+## screenkit bundle
+
+```sh
+screenkit bundle [dist] [--out <package>] [--spidermonkey[=source|lazy|eager]]
 ```
 
 | Argument | Default | Meaning |
 |---|---|---|
-| `dist` | `dist-screenkit` | the finished Vite build to pack |
+| `dist` | `dist-screenkit` | the finished build to pack |
 | `--out <dir>` | `app.skpkg` | where to write the package |
 
-Packaging is a **separate process from the dev server**. It consumes a finished build and emits a
-package; it is not part of `vite dev`, does not run on file change, and never needs to be fast.
+`screenkit build` runs this for you. Packaging is a **separate process from the dev server**: it
+consumes a finished build and emits a package, it is not part of `screenkit dev`, and it never needs
+to be fast.
 
-## What it does
+### What it does
 
 1. Parses `index.html` for the polyfill and legacy entry `<script>`s — a manifest of entry points,
    never markup.
@@ -26,7 +254,7 @@ package; it is not part of `vite dev`, does not run on file change, and never ne
 5. Copies your assets — not `index.html`, not the chunks.
 6. Writes `manifest.json`.
 
-## The manifest
+### The manifest
 
 ```json
 {
@@ -41,7 +269,7 @@ package; it is not part of `vite dev`, does not run on file change, and never ne
 A `.skpkg` is a **directory**, not a zip. The package directory is the app's asset root, so
 `/fonts/…` resolves inside it.
 
-## The gate
+### The gate
 
 The host validates the manifest **before evaluating anything** from the package, and refuses it when:
 
@@ -53,7 +281,7 @@ The host validates the manifest **before evaluating anything** from the package,
 Each refusal is a logged error naming the manifest file — and both versions, for a version mismatch —
 and a failed launch, rather than a crash inside the engine.
 
-## When the entry itself fails
+### When the entry itself fails
 
 A package that passes the gate can still fail: its entry module can reject, which happens in a
 microtask after evaluation returns. That is reported with the entry name and the error, and the host
@@ -64,7 +292,7 @@ acts on it:
 
 A resolved entry logs `screenkit bundle: entry "<entry>" ready`.
 
-## Build failures worth recognising
+### Build failures worth recognising
 
 | Message | Cause |
 |---|---|
@@ -73,7 +301,3 @@ A resolved entry logs `screenkit bundle: entry "<entry>" ready`.
 | a named `System.register` | the packed loader cannot serve one |
 | a `hermesc` diagnostic against a chunk | code Hermes cannot compile |
 | a font without its MSDF atlas | the atlas was not written into the build |
-
-:::note
-`run`, `deploy` and `doctor` are listed as later work. `bundle` is the only subcommand today.
-:::

@@ -51,6 +51,7 @@ runtime/core/src/
 ├── gl/           context management + GLES entry points (generated from .def tables)
 ├── compositor/   layer tree → swapchain · EGL fences
 ├── media/        player interface + Apple / Android / Linux backends
+├── audio/        Web Audio's graph renderer and decoders over one SDL3 playback stream
 ├── io/           fetch · WebSocket · TLS · file · stb_image decode   (today: net/ + bindings/HostIO)
 └── bundle/       .skpkg loader · manifest · update store
 ```
@@ -68,7 +69,8 @@ runtime/js/dom-shim.js  elements · events · CSS subset  (+ vendored expo-gl We
 ──────────────────────────────────────────────────────────────────────
 JSI bindings            SharedObject / EventEmitter — no bridge, no JSON
 ──────────────────────────────────────────────────────────────────────
-runtime/core            sdl · hermes · gl · compositor · media · io · bundle
+runtime/core            sdl · hermes · gl · compositor · media · io · bundle · launch
+  + runtime/dev         development only: __screenkit.dev · dev client · discovery
 ──────────────────────────────────────────────────────────────────────
 runtime/platform        Apple (Swift/ObjC++) · Android (Java/JNI) · Linux (C++)
 ──────────────────────────────────────────────────────────────────────
@@ -177,7 +179,7 @@ compatibility contract, published as TypeScript defs in `@screenkit/types`.
 `Headers`, `Request`, `Response`, `AbortController`/`AbortSignal`, `FormData`, and streaming request and
 response bodies over `ReadableStream`), `XMLHttpRequest` (the whole of it, upload progress included),
 `WebSocket`, `EventSource`, a cookie jar, `URL`, `URLSearchParams`, `TextEncoder`/`Decoder`,
-`performance`, `requestAnimationFrame`, `crypto.getRandomValues`, `localStorage`, `structuredClone`,
+`performance`, `requestAnimationFrame`, `crypto.getRandomValues`, `localStorage` (persistent: `NSUserDefaults` on Apple, the app's private files elsewhere; `runtime/js/README.md`, "Storage"), `sessionStorage`, `structuredClone`,
 `Blob`/`File`, `WebGLRenderingContext` / `WebGL2RenderingContext`, `Image` (package or network),
 `postMessage` / `MessageEvent`, `window.parent`, `window.top`, `document.body` (the root compositor layer).
 
@@ -267,6 +269,31 @@ What differs between the three players is recorded, not hidden, and asserted per
 `media-*` rows (`runtime/js/README.md`, "Where the platforms differ"): no DASH on Apple (4000), no
 ClearKey on Apple or Linux (6001), and on Linux only the playing variant listed and captions drawn by
 VLC into the picture.
+
+---
+
+### 4.1 Sound: Web Audio over a native audio graph
+
+Games make sound through Web Audio, so ScreenKit implements it (`runtime/js/README.md`, "Audio"),
+with the same split as everything else:
+- **JavaScript holds the object model:** `AudioContext`, the node interfaces and `AudioParam`, with
+  their validation.
+- **Native holds the rest** (`core/src/audio/`): one SDL3 playback stream (float32 stereo at
+  48 kHz), the decoders, and **the graph itself**.
+
+The graph renders in 128-frame quanta pulled from the destination, each node once per quantum, by
+the spec's processing model. That covers every node but the script-run ones, AudioParam automation
+per sample, modulation, delay-closed cycles and `OfflineAudioContext`.
+
+JS sends commands that the graph applies at its next quantum boundary. The audio thread never
+touches JSI and never waits on the JS thread.
+
+The decoders are dr_wav, dr_mp3 and stb_vorbis, single files pinned by sha256 like cpp-httplib.
+
+`<audio>` plays through the platform player `<video>` uses.
+
+A `Paused` runtime is silent and its clock stands still (§5.1). The same pause also sets
+`document.visibilityState` to `hidden`.
 
 ---
 
@@ -525,6 +552,27 @@ must be runnable locally against a dev tree so the release path can be checked o
 run the full release pipeline on every change rather than only at ship time. React Native has the same
 divergence between a Metro dev bundle and a release `.hbc`, and it is a well-known source of
 late-breaking surprises.
+
+### 6.5 Where the dev code lives, and what OTA shares with it
+
+Everything that exists only for development is `runtime/dev`, a library of its own linked into a
+host only when `SCREENKIT_DEV_CLIENT` is on: `__screenkit.dev` (evaluating source the dev server
+transformed, the module cache that survives restarts), `dev-client.js` (Vite's `ModuleRunner`, the
+error overlay, the dev menu, log forwarding) and ScreenKit Go's LAN discovery (`dns_sd` on Apple,
+`NsdManager` on Android). The core has no dev code and no `SCREENKIT_DEV_CLIENT` switch; a release
+host built without the library has none of its symbols, and `dev-absent` checks that a runtime
+nobody gave the bindings has no `__screenkit.dev`.
+
+The core keeps the two generic pieces dev needed, because an over-the-air update (M12) needs them
+too:
+
+- **`RuntimeConfig::extensions`** — how a host gives a runtime bindings the core does not have. The
+  dev client's are one; an updater's would be another.
+- **`screenkit/Launch.h`** — `LaunchController`, the queue a host's loop takes "run this next, in
+  the same window" from: Restart, Open a target, or Home (the host's own first target). Dev opens
+  an http(s) dev server, which only a dev host resolves (through the dev client); OTA will open a
+  verified package from its cache, which goes through the same package gate as the bundled app —
+  and so can just as well be what an `<iframe src>` names. Nothing in it evaluates source.
 
 ---
 
@@ -810,16 +858,18 @@ ScreenKit/
 │
 ├── runtime/                        # small native shell — no per-app build
 │   ├── core/src/{sdl,hermes,gl,compositor,media,io,bundle}/   (networking: core/src/net/)
-│   ├── core/include/screenkit/     # the narrow handle API exposed to JS
+│   ├── core/include/screenkit/     # the narrow handle API exposed to JS; Launch.h: switching sessions
+│   ├── dev/                        # development only, never in a release host (SCREENKIT_DEV_CLIENT):
+│   │                               #   __screenkit.dev, dev-client.js, LAN discovery (apple/, android/)
 │   ├── apple/                      # Swift + ObjC++ — tvOS & macOS
 │   ├── android/                    # Gradle app: Java SDLActivity shell + libscreenkit.so (JNI) — no Kotlin
 │   ├── linux/                      # builds libscreenkit.so, system-shared
 │   ├── js/                         # the DOM shim — the browser, in JavaScript
 │   └── tests/
 │
-├── packages/@screenkit/            # the published surface
+├── packages/            # the published surface
 │   ├── vite-plugin/                # primary dev-facing surface
-│   ├── cli/                        # bundle · (run · deploy · doctor planned)
+│   ├── cli/                        # init · dev · build · run · doctor · bundle  (deploy planned)
 │   ├── shaka/                      # Shaka Player 5's API over the platform players
 │   ├── types/                      # planned: the environment contract as TS defs
 │   ├── module-runner/              # planned: on-device Vite ModuleRunner
@@ -827,7 +877,7 @@ ScreenKit/
 │
 ├── apps/                           # things that are not examples and not packages
 │   ├── docs/                       # the documentation site (Astro Starlight)
-│   ├── screenkit-go/               # planned: dev client + runtimeVersions.json
+│   ├── screenkit-go/               # ScreenKit Go's launcher (a Blits app); its native half is runtime/dev
 │   └── test-suite/                 # planned: on-device JS conformance suite
 │
 ├── examples/                       # real apps, and the device test fleet
@@ -875,7 +925,7 @@ for contributors once prebuilts land, which is the point.
 | ~~M4~~ | **WebGL via vendored expo-gl — DONE on macOS and tvOS sim** | Met: a triangle drawn from JS at **60.0 fps** (16.67 ms mean) on Apple TV 4K, `GL_RENDERER` = ANGLE Metal, ES 3.0. SDL owns the window, ANGLE the context, `SDL_Metal_GetLayer` is the seam. The GL path is vendored expo-gl (`tools/vendor/expo-gl.sh`): real `WebGLRenderingContext` / `WebGL2RenderingContext` with `WebGLBuffer`/`WebGLProgram` objects, 225 methods, 568 constants. A **validation layer is still missing** — `gl` is ungated, so 9's rule that untrusted JS must never reach a raw GL call is not yet enforced. Remaining: that gating, and real hardware. |
 | ~~M5~~ | **Vite plugin + `.skpkg` pipeline — DONE on macOS and tvOS sim** | Met: `vite build` → `screenkit bundle` → a `.skpkg` the host gates on and runs; a dynamic `import()` the build can resolve is packed, one it cannot fails the build loudly. Every failure is loud: an entry module that rejects fails the run (`__screenkit.reportFailure`; exit 65, status 1 on tvOS), a Lightning fix whose target module moved fails `vite build`, and the ES built-ins the pinned Hermes lacks are polyfilled or recorded as unpolyfillable (`hermes-builtins`). `run-tvos-simulator.sh` gates an embedded package. Remaining: real Apple TV hardware. |
 | ~~M6~~ | **Element tree + canvas + CSS subset + MSDF — DONE on macOS and tvOS sim** | Met: **unmodified Lightning 3** — untouched app source and npm packages — renders a real UI with MSDF text (the Blits example app). The element tree, selector subset, event propagation and `CSSStyleDeclaration` are hand-written in `runtime/js/dom-shim.js`; atlases come from Blits' own generator. ScreenKit's named build transform is platform, not a patch: it exists because Hermes canonicalises NaN bit patterns on element copy, and fails the build if its target changes or moves (the two text transforms went once the 2D context drew text). The compositor behind the CSS subset is there now: **every canvas has its own GL context, and every canvas but the page's frame its own layer at its CSS rect**, sorting against `<iframe>` layers in one list (3.1; seven `canvas-*` rows, clean under ASan). Remaining: real hardware, and promoting the canvas that already took the frame into a layer when CSS moves it afterwards (`deferred-work.md`). A windowed host (macOS `--window`, tvOS) runs until it is closed rather than exiting once an app goes idle. |
-| M7 | Module runner + HMR + Go client | `vite dev` → edit → **only the changed module** re-sent and applied on a TV over LAN |
+| M7 | **Module runner + HMR — met on macOS** | `vite dev` → edit → **only the changed module** re-sent and applied on a TV over LAN. Met on the macOS host (`screenkit dev`): the app's own Vite serves a `screenkit` environment to Vite's `ModuleRunner` in a `--dev` host, a full reload is a fresh runtime in the same window, and only invalidated modules travel after it (pixi-hello on Vite 8, lightning3-blits on Vite 7). Remaining: a TV over LAN (tvOS, Android, Pi), the screenkit-go client and Bonjour discovery. |
 | M8 | **`<video>` + AVPlayer — composited path met** | Video plays from JS on tvOS, composited and via `texImage2D`. Met for the composited path on macOS and the tvOS simulator, with ExoPlayer on Android and libvlc on Linux too, behind a Shaka-shaped player (§4); `texImage2D` deferred. |
 | ~~M9~~ | **`<iframe>` instances + lifecycle — met on macOS and the tvOS simulator** | Met: one iframe is one Instance — a `Runtime` on its own thread with its own GL context in the host's share group, drawing into an FBO-backed texture the host composites at the element's CSS rect (§5). `focus()` pauses the outgoing context before resuming the incoming one, a `Paused` instance fires measurably zero rAF and zero timer callbacks while its last frame keeps showing, `postMessage` round-trips a copy in both directions, and removing the iframe joins the thread and frees the heap and the GL. `sandbox` gates `allow-network` and `allow-media` where the binding is installed. Thirteen `iframe-*` rows, clean under ASan. Remaining: the Pi's screenshot (macOS, the tvOS simulator and the Android emulator have run it), the `Suspended` state and the memory-pressure LRU (§5.1), and an instance whose layer changes size after it loads keeps the resolution it started with. |
 | M10 | **Android TV / Fire TV shell — partly met** | Same `.skpkg` on both; falls back to GLES2 on a Vulkan-less device. Met on an Android TV 14 arm64 emulator: the APK (arm64-v8a + armeabi-v7a, Java `SDLActivity` shell, prebuilt hermes-android / SDL3 / SDL3_ttf AARs) runs the same packages as macOS, tvOS and the Pi -- PixiJS, Phaser, Lightning with MSDF text -- in ES 3; the remote navigates Blits, Back at the root exits, and backgrounding keeps the app's state and last frame. Not met: no Fire TV device has run it, the ES 2 fallback has not run on a GLES 2-only device (an API 34 emulator will not boot without ES 3), and there is no ANGLE for Android, so no Vulkan rung. |

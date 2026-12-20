@@ -1,0 +1,29 @@
+{
+  "name": "screenkit-example-solidtv-hello",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Solid TV (SolidJS for Lightning) hello world, built with Vite -- a remote-driven TV UI on ScreenKit.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "build:screenkit": "screenkit build",
+    "screenkit:dev": "screenkit dev",
+    "screenkit:build": "screenkit build",
+    "screenkit:run": "screenkit run macos"
+  },
+  "dependencies": {
+    "@solidtv/renderer": "^2.1.0",
+    "@solidtv/solid": "^1.8.1",
+    "solid-js": "^1.9.17"
+  },
+  "devDependencies": {
+    "@screenkit/cli": "*",
+    "@screenkit/vite-plugin": "*",
+    "@vitejs/plugin-legacy": "^8.2.3",
+    "terser": "^5.51.2",
+    "vite": "^8.2.2",
+    "vite-plugin-solid": "^2.11.17"
+  }
+}

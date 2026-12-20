@@ -220,7 +220,7 @@
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-m5-vite-plugin-skpkg-pipeline.md`
   summary: Legacy transpile/polyfill targets follow browserslist (`defaults, not IE 11`), not what the pinned Hermes lacks.
-  resolved: 2026-09-17 -- measured, and real. The pinned Hermes lacks 24 ES2015-ES2023 built-ins (Annex B included): Array.prototype.toSorted, %TypedArray%.prototype.toReversed/toSorted/with, the 13 Annex B String HTML methods, RegExp.prototype.compile, Symbol.species, Symbol.unscopables, Promise.prototype[@@toStringTag], SharedArrayBuffer, Atomics, and Function.prototype.toString source text. None would have been polyfilled: every browser in the targets has them. @screenkit/vite-plugin now adds the 17 that core-js can fill through additionalLegacyPolyfills, from packages/@screenkit/vite-plugin/src/hermes-builtins.json, which records why the other 7 cannot be. The hermes-builtins row probes the engine as bytecode (runtime/tests/fixtures/hermes-builtins.js) and fails unless the missing set is exactly that list.
+  resolved: 2026-09-17 -- measured, and real. The pinned Hermes lacks 24 ES2015-ES2023 built-ins (Annex B included): Array.prototype.toSorted, %TypedArray%.prototype.toReversed/toSorted/with, the 13 Annex B String HTML methods, RegExp.prototype.compile, Symbol.species, Symbol.unscopables, Promise.prototype[@@toStringTag], SharedArrayBuffer, Atomics, and Function.prototype.toString source text. None would have been polyfilled: every browser in the targets has them. @screenkit/vite-plugin now adds the 17 that core-js can fill through additionalLegacyPolyfills, from packages/vite-plugin/src/hermes-builtins.json, which records why the other 7 cannot be. The hermes-builtins row probes the engine as bytecode (runtime/tests/fixtures/hermes-builtins.js) and fails unless the missing set is exactly that list.
   evidence: Unverified (maybe-false). Settled by listing ES built-ins missing from Hermes 260318099.0.2 and checking whether core-js for those targets polyfills them; if any is missing, medium -- code passes hermesc and fails at runtime.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-m5-vite-plugin-skpkg-pipeline.md`
@@ -279,7 +279,7 @@
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-m5-m6-finish-pipeline-and-element-tree.md`
   summary: No automated check proves the Hermes polyfills from hermes-builtins.json actually land in a real legacy polyfills bundle and fill the gaps on the engine.
-  resolved: 2026-09-17 -- packages/@screenkit/cli/test/polyfills.test.js (in the cli-bundle ctest row): builds the hermes-builtins probe as an app with the real Vite, plugin-legacy and screenkit() from poc/blits-example-app, packs it with screenkit bundle, runs it on screenkit-host --window, and requires the missing set to equal exactly the entries hermes-builtins.json marks unpolyfillable. Pointing Array.prototype.toSorted at the wrong core-js module fails it.
+  resolved: 2026-09-17 -- packages/cli/test/polyfills.test.js (in the cli-bundle ctest row): builds the hermes-builtins probe as an app with the real Vite, plugin-legacy and screenkit() from poc/blits-example-app, packs it with screenkit bundle, runs it on screenkit-host --window, and requires the missing set to equal exactly the entries hermes-builtins.json marks unpolyfillable. Pointing Array.prototype.toSorted at the wrong core-js module fails it.
   evidence: plugin.test.js checks only the options passed to a fake plugin-legacy, and the hermes-builtins row probes a bare engine by name. A wrong core-js module name in the JSON, or a plugin-legacy release that drops additionalLegacyPolyfills with renderModernChunks:false, passes both while the built-in stays missing on device. It was verified once by hand (lightning3-blits polyfills bundle re-probed on Hermes). Closing it needs Vite, plugin-legacy and core-js in a test path, for example a ctest row that runs hermes-builtins.hbc after a polyfills bundle built from HERMES_POLYFILLS.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-m5-m6-finish-pipeline-and-element-tree.md`
@@ -384,6 +384,7 @@
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-m10-android-host.md`
   summary: No x86_64 (or x86) Android build.
+  resolved: 2026-12-20 -- x86_64 is a target (manifest entries for hermes, sdl3 and sdl3_ttf, react-android's x86_64 libjsi.so pinned by sha256, the ABI mapped in runtime/CMakeLists.txt), and `screenkit build android --abi arm64-v8a,x86_64` builds it; the APK was checked to carry both. 32-bit x86 stays out. Not yet run on an x86_64 device or emulator (an arm64 Mac runs only arm64 images).
   evidence: runtime/android/app/build.gradle's abiFilters are arm64-v8a and armeabi-v7a, the ABIs TV devices ship, and runtime/CMakeLists.txt maps only those to prebuilt targets. All three AARs carry x86 and x86_64, and react-android's libjsi.so exists for them, so adding android-x86_64 is manifest entries (hermes.android.jsi.extract, targets) and an abiFilter -- wanted for x86_64 emulators on Intel hosts and ChromeOS, not for TVs.
 
 - source_spec: `_bmad-output/implementation-artifacts/spec-m10-android-host.md`
@@ -740,3 +741,61 @@
     `canvas-placed`. A conformance fix belongs with the vendored renderer (an `expo-gl.rules` patch
     row plus a re-run), not with the canvas change.
 
+- source_spec: `/Users/narekh/.claude/plans/lets-explore-current-developer-synthetic-iverson.md` (DX plan, 2026-12-19)
+  summary: `screenkit dev` and `screenkit run` drive the macOS host only.
+  evidence: SCREENKIT_DEV_CLIENT is on by default only for the macOS host (runtime/CMakeLists.txt), and
+    the CLI's resolveHost knows one platform. tvOS (SCREENKIT_DEV_SERVER at launch), Android TV (adb
+    reverse, an APK built with the dev client) and the Pi still go through their device scripts, which
+    run packages, not a dev session. The dev client itself is platform-neutral JS over fetch and
+    EventSource; what each target lacks is the host flag and a way to give it the server URL.
+
+- source_spec: DX plan, 2026-12-19
+  summary: No downloadable host: outside this repository `screenkit run`/`dev` need --host or SCREENKIT_HOST.
+  evidence: The plan's ~/.screenkit/hosts/<runtimeVersion>/ cache, pinned by sha256 like
+    tools/prebuilts/fetch.mjs, waits on somewhere to publish the archive; there is no VCS remote or
+    release bucket yet.
+
+- source_spec: DX plan, 2026-12-19
+  summary: webpack and esbuild projects are detected but not built.
+  evidence: src/bundlers/detect.js names them and adapterFor() refuses with a clear message. Planned: the
+    shared transforms (Hermes built-ins, Lightning fixes, shaka alias) on unplugin in packages/core, a
+    single-script packer layout, and per-bundler generated configs (webpack.screenkit.config.js,
+    esbuild.screenkit.mjs) with reload-mode dev.
+
+- source_spec: DX plan, 2026-12-19
+  summary: In `screenkit dev`, pixi-hello logs an unhandled `renderbufferStorageMultisample() isn't implemented` rejection its package never logs.
+  evidence: Both paths get a WebGL2 context, so Pixi enables MSAA render targets in both; dev renders
+    the same picture as the package (window captures compared), but only dev reaches the vendored
+    expo-gl call that is not implemented. Not yet understood why the package never reaches it. Either
+    implement renderbufferStorageMultisample in the vendored GL or find the path difference.
+
+- source_spec: DX plan, 2026-12-19
+  summary: Device `console` output reaches the terminal only because the macOS host's stdout is inherited.
+  evidence: A host on another device (`--no-window` + a LAN host) logs to its own console. Forwarding
+    `console.*` over the dev server (a `screenkit:log` event on /@screenkit/send) is the fix.
+
+- source_spec: Web Audio (`runtime/js/README.md`, "Audio"; `core/src/audio/`)
+  summary: Script-run audio -- AudioWorklet, AudioWorkletNode, ScriptProcessorNode -- needs a JavaScript runtime on (or feeding) the audio thread; MediaStream source/destination nodes need capture, which a TV does not have. HRTF panning renders as equal-power (no HRIR set ships); PannerNode positions are per quantum; DynamicsCompressorNode has no look-ahead; WaveShaperNode oversamples linearly. A MediaElementAudioSourceNode decodes its element's file with the runtime's decoders, so routing an element covers WAV, MP3 and Ogg Vorbis only (unrouted, <audio> plays anything its platform player does).
+  evidence: Shipped 2026-12-20: the native graph renderer (every other node, sample-accurate automation, modulation, OfflineAudioContext) and <audio> through the platform players, proven by the audio-* rows and tools/audio-examples.sh (Phaser, @pixi/sound, Howler.js both paths, KAPLAY sound and music). Verified on macOS only. Android (AAudio/OpenSL ES through SDL; ExoPlayer for <audio>), tvOS (AVAudioSession category `playback`) and Linux (PipeWire/PulseAudio/ALSA through SDL; libvlc for <audio>) build the same code but have not been run with sound yet.
+
+
+## screenkit build: what is written but not yet run (2026-12-20)
+
+Stage 1 (config, engines, generated icons and splash) is verified: unit tests, and the Android build on
+the Chromecast with Google TV HD (icon, banner and splash). The macOS app was built and run for arm64.
+The rest was written without building, at the user's request, and needs its first runs:
+
+- **macOS universal**: the x86_64 tree and the `lipo` join.
+- **tvOS and iOS**: the asset catalog through `actool` (the brand assets' layout and the App Store
+  imagestack's idiom follow Xcode's output from memory), `UILaunchScreen` on tvOS, the iOS host itself
+  (the UIKit branches now cover iOS; touch input is SDL's), and device signing with a provisioning profile.
+- **Linux**: `tools/linux/build.sh` in Docker for x86_64, arm64 and armhf (SDL3 built from source with
+  X11, Wayland and KMS/DRM), and the assembled folder on a real desktop and handheld.
+- **linux-armhf Hermes**: build it with `tools/prebuilts/recipes/hermes-linux/build.sh linux-armhf` and pin
+  the archive in `tools/prebuilts/manifest.json` (listed as unavailable until then).
+- **SpiderMonkey for Linux x86_64 and armhf**: pin Debian's `libmozjs-128` for amd64 and armhf in
+  `tools/spidermonkey/fetch.sh`, then add them to `SPIDERMONKEY_AVAILABLE` in `packages/cli/src/engines.js`.
+- **Windows host**: does not exist. `runtime/windows/` (SDL3, ANGLE on Direct3D 11, WinHTTP, the file
+  storage backend under `%APPDATA%`), Hermes built from source with MSVC, and a CI job to build it; it
+  should run `app.skpkg` beside its `.exe` when started with no arguments. `screenkit build windows --host`
+  assembles around such a build.

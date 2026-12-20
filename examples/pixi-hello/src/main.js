@@ -1,4 +1,5 @@
 import { Application, Assets, BitmapText, Container, Sprite, Text } from 'pixi.js'
+import { sound } from '@pixi/sound'
 
 // A plain PixiJS app: a spinning logo and a line of text on a fullscreen canvas.
 // The title is a pre-generated MSDF bitmap font (public/assets/lato-black-msdf.xml,
@@ -14,6 +15,14 @@ import { Application, Assets, BitmapText, Container, Sprite, Text } from 'pixi.j
   // unaffected either way.
   Assets.setPreferences({ preferWorkers: false })
   await Assets.load(['/assets/logo.png', '/assets/lato-black-msdf.xml'])
+
+  // A chime (tools/sounds/make-sounds.mjs) through @pixi/sound, which plays on
+  // Web Audio: once a second, from the start -- a TV has no gesture to wait for.
+  sound.add('chime', { url: '/assets/chime.wav', preload: true, loaded: () => {
+    sound.play('chime')
+    setInterval(() => sound.play('chime'), 1000)
+    console.log(`[sound] pixi: @pixi/sound (${sound.useLegacy ? 'HTML audio' : 'Web Audio'}) playing chime`)
+  } })
 
   // Laid out on a 720-unit-tall design and scaled to the screen's height, so a
   // 640x480 screen shows the same picture as a 1080p one.

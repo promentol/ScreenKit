@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The host's splash: its mark, centred on its colour. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:drawable="@color/screenkit_background" />
+    <item android:drawable="@drawable/icon" android:gravity="center" android:width="128dp" android:height="128dp" />
+</layer-list>

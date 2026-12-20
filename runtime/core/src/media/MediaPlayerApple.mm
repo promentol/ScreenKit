@@ -1727,7 +1727,10 @@ MediaCapabilities mediaCapabilities() {
 #endif
     out.videoOutput = true;
     for (NSString* container in @[ @"video/mp4", @"audio/mp4", @"video/quicktime", @"video/x-m4v",
-                                   @"application/vnd.apple.mpegurl", @"application/x-mpegurl", @"audio/mpegurl" ]) {
+                                   @"application/vnd.apple.mpegurl", @"application/x-mpegurl", @"audio/mpegurl",
+                                   // <audio>: what AVFoundation plays of the common audio files.
+                                   @"audio/mpeg", @"audio/wav", @"audio/x-wav", @"audio/aac", @"audio/x-m4a",
+                                   @"audio/flac" ]) {
       if (playable(container)) out.containers.push_back(utf8(container));
     }
     // Asked of AVFoundation, one representative codecs string per prefix.

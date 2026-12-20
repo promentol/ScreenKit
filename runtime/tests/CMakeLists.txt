@@ -28,7 +28,7 @@ if(ANDROID)
     # Both are replaced at run time by the device paths android.sh pushes to.
     SCREENKIT_DOM_SHIM_HBC="${SCREENKIT_DOM_SHIM_HBC}"
     SCREENKIT_NET_FIXTURE_DIR="net-fixture"
-    SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/@screenkit/vite-plugin/src/hermes-builtins.json")
+    SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/vite-plugin/src/hermes-builtins.json")
   # The prelude the rows evaluate, compiled by the same pinned hermesc the host's
   # is, and the Shaka-shaped player the media rows drive; android.sh pushes both.
   add_dependencies(screenkit-net-tests screenkit-dom-shim screenkit-shaka-script)
@@ -61,7 +61,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     # Both are replaced at run time by the device paths pi.sh test pushes to.
     SCREENKIT_DOM_SHIM_HBC="${SCREENKIT_DOM_SHIM_HBC}"
     SCREENKIT_NET_FIXTURE_DIR="net-fixture"
-    SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/@screenkit/vite-plugin/src/hermes-builtins.json")
+    SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/vite-plugin/src/hermes-builtins.json")
   # libhermesvm.so sits beside the binary on the device, as it does for the host.
   set_target_properties(screenkit-net-tests PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}"
@@ -98,8 +98,8 @@ set(FIXTURE_SOURCES
   "${CMAKE_CURRENT_SOURCE_DIR}/fixtures/triangle.js"
   "${CMAKE_CURRENT_SOURCE_DIR}/make-fixtures.mjs"
   # The packed-entry packages are packed by the CLI's own packer.
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/@screenkit/cli/src/pack.js"
-  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/@screenkit/cli/src/errors.js"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/cli/src/pack.js"
+  "${CMAKE_CURRENT_SOURCE_DIR}/../../packages/cli/src/errors.js"
   # The fixture packages carry runtimeVersion, read from here.
   "${SCREENKIT_RUNTIME_VERSION_FILE}")
 
@@ -155,6 +155,9 @@ add_dependencies(screenkit-runtime-tests screenkit-fixtures screenkit-dom-shim s
 # The Shaka-shaped player the media rows drive, compiled beside the prelude.
 target_compile_definitions(screenkit-runtime-tests PRIVATE SCREENKIT_SHAKA_HBC="${SCREENKIT_SHAKA_HBC}")
 target_link_libraries(screenkit-runtime-tests PRIVATE screenkit-core)
+if(SCREENKIT_DEV_CLIENT)
+  target_link_libraries(screenkit-runtime-tests PRIVATE screenkit-dev)
+endif()
 # The commit the ANGLE headers were checked out at (manifest angle.headers.ref).
 # gl-context compares it with the one the linked libraries report.
 target_compile_definitions(screenkit-runtime-tests PRIVATE
@@ -167,9 +170,11 @@ target_compile_definitions(screenkit-runtime-tests PRIVATE
   SCREENKIT_DOM_SHIM_HBC="${SCREENKIT_DOM_SHIM_HBC}"
   # Where the networking fixture server (tests/net/server.mjs) writes its ports.
   SCREENKIT_NET_FIXTURE_DIR="${SCREENKIT_NET_FIXTURE_DIR}"
+  # The encoded audio the audio-decode row decodes (fixtures/audio/README.md).
+  SCREENKIT_AUDIO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/audio"
   # The ES built-ins the pinned Hermes lacks, as @screenkit/vite-plugin records
   # them for its polyfills. hermes-builtins holds the engine to that list.
-  SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/@screenkit/vite-plugin/src/hermes-builtins.json")
+  SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/vite-plugin/src/hermes-builtins.json")
 set_target_properties(screenkit-runtime-tests PROPERTIES
   BUILD_RPATH   "${HERMES_RPATH}"
   INSTALL_RPATH "${HERMES_RPATH}")
@@ -349,6 +354,23 @@ set(SCREENKIT_TEST_CASES
   canvas-2d-no-layer
   canvas-refused)
 
+# dev-absent runs in every build: a runtime nobody gave the dev bindings has no
+# `__screenkit.dev`. The rest need runtime/dev.
+list(APPEND SCREENKIT_TEST_CASES dev-absent)
+# localStorage (bindings/Storage.h): persistence across runtimes, the quota, the
+# sandbox; and on Apple the NSUserDefaults backend itself.
+list(APPEND SCREENKIT_TEST_CASES storage-local storage-sandboxed)
+if(APPLE)
+  list(APPEND SCREENKIT_TEST_CASES storage-user-defaults)
+endif()
+# Web Audio (bindings/Audio.h): each row on SDL's disk driver, so the suite is
+# silent and audio-mix can read back what was mixed.
+list(APPEND SCREENKIT_TEST_CASES audio-context audio-decode audio-mix audio-ended audio-runtime-pause
+     audio-shutdown audio-graph-nodes audio-param-automation audio-cycle audio-analyser)
+if(SCREENKIT_DEV_CLIENT)
+  list(APPEND SCREENKIT_TEST_CASES dev-bindings dev-location dev-open-home)
+endif()
+
 foreach(case IN LISTS SCREENKIT_TEST_CASES)
   add_test(NAME ${case}
            COMMAND screenkit-runtime-tests ${case} "${FIXTURE_DIR}")
@@ -445,7 +467,8 @@ list(APPEND SCREENKIT_NET_TEST_CASES
   media-two-players
   media-runtime-pause
   media-shutdown
-  media-collected)
+  media-collected
+  audio-element)
 
 foreach(case IN LISTS SCREENKIT_NET_TEST_CASES)
   add_test(NAME ${case}
@@ -511,6 +534,9 @@ endif()
 add_test(NAME httplib-vendor
          COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/vendor/httplib.sh" --check)
 set_tests_properties(httplib-vendor PROPERTIES TIMEOUT 60 ENVIRONMENT "${SCREENKIT_TEST_ENV}")
+add_test(NAME audio-decoders-vendor
+         COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/vendor/audio-decoders.sh" --check)
+set_tests_properties(audio-decoders-vendor PROPERTIES TIMEOUT 60)
 
 # Smoke tests of the shipped shell, not just the library.
 if(TARGET screenkit-host)
@@ -677,7 +703,7 @@ if(TARGET screenkit-host)
   # pass this host's gate and run. Without it, a manifest the CLI and the host
   # disagree about stays green on both sides.
   add_test(NAME cli-bundle
-           COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_SOURCE_DIR}/../packages/@screenkit/cli/test")
+           COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_SOURCE_DIR}/../packages/cli/test")
   set_tests_properties(cli-bundle PROPERTIES TIMEOUT 300
     ENVIRONMENT "${SCREENKIT_TEST_ENV};SCREENKIT_HOST=$<TARGET_FILE:screenkit-host>")
 endif()
@@ -690,5 +716,5 @@ add_test(NAME dom-shim-names
 # The Vite plugin's own suite: plugin order, the forced output shape, the
 # duplicate-legacy check, where plugin-legacy is found, and the Lightning fixes.
 add_test(NAME vite-plugin
-         COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_SOURCE_DIR}/../packages/@screenkit/vite-plugin/test")
+         COMMAND "${NODE_EXECUTABLE}" --test "${CMAKE_SOURCE_DIR}/../packages/vite-plugin/test")
 set_tests_properties(vite-plugin PROPERTIES TIMEOUT 120)

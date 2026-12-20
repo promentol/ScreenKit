@@ -767,7 +767,9 @@ MediaCapabilities mediaCapabilities() {
     caps.progressive = true;
     caps.videoOutput = true;
     caps.containers = {"video/mp4", "audio/mp4", "video/webm", "audio/webm", "video/mp2t",
-                       "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml"};
+                       "application/vnd.apple.mpegurl", "application/x-mpegurl", "application/dash+xml",
+                       // <audio>: ExoPlayer's progressive audio extractors.
+                       "audio/mpeg", "audio/wav", "audio/ogg", "audio/aac", "audio/flac"};
     ScopedEnv env;
     if (env) {
       auto list = static_cast<jobjectArray>(env->CallStaticObjectMethod(gPlayerClass, gCapabilitiesStatic));

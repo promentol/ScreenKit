@@ -68,8 +68,7 @@ std::string lower(std::string text) {
 /// An element *with* the attribute starts from nothing: an empty attribute is
 /// the most restrictive sandbox there is, which is what the web means by it too.
 /// An unknown token is ignored with a one-time warning, as a browser ignores
-/// one; `allow-storage` is accepted and reserved, because this runtime has no
-/// storage API for it to gate.
+/// one.
 /// A sandbox diagnostic is said once per process, as the header promises -- not
 /// once per `src` write, which is what a launcher does on every navigation.
 /// (`announce` in the DOM shim is the same idea on the JS side.)
@@ -96,9 +95,6 @@ SandboxPolicy parseSandbox(const std::string& tokens, const std::string& tag) {
       policy.allowMedia = true;
     } else if (name == "allow-storage") {
       policy.allowStorage = true;
-      announceSandbox(tag,
-                      "sandbox token \"allow-storage\" is accepted and reserved: this runtime has no storage "
-                      "API for it to gate (Architecture.md 3.2)");
     } else if (name == "allow-background-audio") {
       policy.allowBackgroundAudio = true;
     } else if (name == "allow-background-timers") {

@@ -60,9 +60,9 @@ xcrun simctl launch booted dev.screenkit.host
 
 On macOS: `../../runtime/build/macos/screenkit-host --window app.skpkg`.
 
-`vite.screenkit.config.js` adds `@screenkit/vite-plugin` (`packages/@screenkit/vite-plugin`) to the
+`vite.screenkit.config.js` adds `@screenkit/vite-plugin` (`packages/vite-plugin`) to the
 same app: a `@vitejs/plugin-legacy` build plus the Lightning fixes below, written to
-`dist-screenkit/`. `screenkit bundle` (`packages/@screenkit/cli`) checks the chunk graph, packs the
+`dist-screenkit/`. `screenkit bundle` (`packages/cli`) checks the chunk graph, packs the
 SystemJS chunks into one script, compiles it with the pinned `hermesc` and writes `app.skpkg/`:
 `manifest.json`, `app.hbc` and `fonts/`. The host checks the manifest's bytecode and runtime versions
 before it runs anything, and the package directory is the app's asset root, so `/fonts/...` resolves
@@ -78,7 +78,7 @@ the engine, and each has a test row in `runtime/tests`:
 | First state change: `undefined is not a function` | Hermes ships with ES6 block scoping off, so `for (let ...)` closures share one binding | `withES6BlockScoping` + `hermesc -Xes6-block-scoping` (`block-scoping`) |
 | A quad's colour turns `(5,5,202)` after it changes | Hermes canonicalises NaN bit patterns; Lightning copies packed colours via `Float32Array` | Build transform to `TypedArray.set` (`float-bit-patterns`) |
 
-The build transform lives in `packages/@screenkit/vite-plugin/src/lightning.js`, so every app
+The build transform lives in `packages/vite-plugin/src/lightning.js`, so every app
 that uses the plugin gets it, and it fails the build if the code it rewrites changes shape. It is worth sending to Lightning upstream: `set(subarray())`
 is also one call instead of twenty.
 

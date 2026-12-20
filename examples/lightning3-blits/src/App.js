@@ -18,7 +18,7 @@ export default Blits.Component('App', {
   template: `
     <Element w="1920" h="1080" color="#0a0a14">
       <Text
-        content="Hello World"
+        content="Hello Earth"
         x="960"
         y="470"
         mount="{ x: 0.5, y: 0.5 }"

@@ -155,6 +155,12 @@
         "abi": "armeabi-v7a",
         "slice": "SDL3-3.4.16.aar, prefab SDL3::SDL3-shared, armeabi-v7a",
         "minSdk": 21
+      },
+      "android-x86_64": {
+        "aar": "SDL3-3.4.16.aar",
+        "abi": "x86_64",
+        "slice": "SDL3-3.4.16.aar, prefab SDL3::SDL3-shared, x86_64",
+        "minSdk": 21
       }
     },
     "android": {
@@ -172,7 +178,6 @@
       "note": "The zip carries one SDL3-3.4.16.aar: prefab package SDL3 (module SDL3-shared; api 21, stl none) for arm64-v8a, armeabi-v7a, x86 and x86_64, and a classes.jar with org.libsdl.app.SDLActivity, which the Android shell extends. It has no jni/ directory: libSDL3.so reaches the APK as a runtime file of the CMake target that links the prefab module. Only the .aar and the licence are kept from the zip."
     },
     "unavailable": {
-      "android-x86_64": "In the .aar, and deferred by choice: the Android build targets the ABIs TV devices ship (deferred-work.md), so only android-arm64 and android-arm32 slice it.",
       "linux-x86_64": "SDL publishes no Linux binary -- distributions package it instead, and the release page carries only source tarballs, the Apple .dmg, Windows VC/mingw archives and the Android .aar. Linux/Batocera is M11 and links the system libSDL3.so through pkg-config, which is the platform's own answer rather than a prebuilt.",
       "linux-arm64": "Same as linux-x86_64.",
       "windows-x86_64": "Published as SDL3-devel-3.4.16-VC.zip, but Windows is not a ScreenKit target -- not wired up.",
@@ -257,10 +262,15 @@
         "abi": "armeabi-v7a",
         "slice": "SDL3_ttf-3.2.2.aar, prefab SDL3_ttf::SDL3_ttf-shared, armeabi-v7a",
         "minSdk": 21
+      },
+      "android-x86_64": {
+        "aar": "SDL3_ttf-3.2.2.aar",
+        "abi": "x86_64",
+        "slice": "SDL3_ttf-3.2.2.aar, prefab SDL3_ttf::SDL3_ttf-shared, x86_64",
+        "minSdk": 21
       }
     },
     "unavailable": {
-      "android-x86_64": "In the .aar, and deferred by choice: same as SDL3's.",
       "linux-x86_64": "SDL_ttf publishes no Linux binary, like SDL itself. Linux/Batocera is M11 and links the system libSDL3_ttf.so through pkg-config.",
       "linux-arm64": "Same as linux-x86_64.",
       "windows-x86_64": "Published as SDL3_ttf-devel-3.2.2-VC.zip, but Windows is not a ScreenKit target -- not wired up.",
@@ -298,7 +308,8 @@
         "size": 171524202,
         "extract": {
           "jni/arm64-v8a/libjsi.so": "5fdfbabeee20b300fc084bc9bddfa55b7a3e46dafc1464a4309cf0c906f6b0eb",
-          "jni/armeabi-v7a/libjsi.so": "641f9537341c8eddc7febbdccccb6964a04ac944b8b9cb01ea3a0a0d82af336a"
+          "jni/armeabi-v7a/libjsi.so": "641f9537341c8eddc7febbdccccb6964a04ac944b8b9cb01ea3a0a0d82af336a",
+          "jni/x86_64/libjsi.so": "47939f14d73c2fe82b4f9ab65349a08aeef1f880ba837f26ad3baf6d5116ac2f"
         },
         "note": "Only libjsi.so is kept, about 300-400 KB per ABI, each file checked against its own sha256 here; it needs nothing but libc++_shared.so. The rest of the AAR is React Native, which ScreenKit does not use, so it is read in memory and never written to the cache."
       }
@@ -380,6 +391,14 @@
         "include": "include",
         "jsi": "jni/armeabi-v7a/libjsi.so",
         "minSdk": 24
+      },
+      "android-x86_64": {
+        "slice": "hermes-android .aar, prefab hermes-engine::hermesvm, x86_64; libjsi.so from react-android",
+        "aar": "hermes-android-260318099.0.2-release.aar",
+        "abi": "x86_64",
+        "include": "include",
+        "jsi": "jni/x86_64/libjsi.so",
+        "minSdk": 24
       }
     },
     "targetNote": "Unlike ANGLE, Hermes publishes first-class tvos-arm64 and tvos-arm64_x86_64-simulator slices, so retag-macho.py is never applied here. macOS is a separate versioned framework under Frameworks/macosx -- the xcframework has no macos slice, only ios-arm64_x86_64-maccatalyst.",
@@ -409,7 +428,7 @@
     "unavailable": {
       "windows-x86_64": "No Hermes runtime is published for Windows; only the win64 hermesc host compiler, which the compiler block already covers.",
       "windows-arm64": "Same as windows-x86_64.",
-      "android-x86_64": "Published, and deferred by choice: hermes-android and react-android both carry x86_64, but the Android build targets the ABIs TV devices ship (arm64-v8a, armeabi-v7a) and an arm64 Mac runs the arm64 emulator image. Adding it is a targets entry here and an abiFilter in runtime/android/app/build.gradle (deferred-work.md)."
+      "linux-armhf": "Not built yet: run tools/prebuilts/recipes/hermes-linux/build.sh linux-armhf, then pin the archive's sha256 and size here as a target"
     }
   }
 }

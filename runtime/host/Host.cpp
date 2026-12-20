@@ -21,6 +21,7 @@
 #include <fstream>
 #include <mutex>
 #include <optional>
+#include <vector>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -29,7 +30,12 @@
 
 #include <screenkit/Input.h>
 #include <screenkit/Instance.h>
+#include <screenkit/Launch.h>
 #include <screenkit/Viewport.h>
+
+#if SCREENKIT_DEV_CLIENT
+#include <screenkit/dev/DevBindings.h>
+#endif
 
 #include "bundle/Package.h"
 #include "engine/Engine.h"
@@ -370,9 +376,10 @@ double displayFrameIntervalMs(SDL_Window* window) {
                                                        : static_cast<double>(mode->refresh_rate));
 }
 
-/// Window + the platform's drawable + GL surface + `gl` global, in that order.
-bool openWindowAndGraphics(WindowState& state, const WindowPlatform& platform, const WindowOptions& options,
-                           std::string& error, std::shared_ptr<std::atomic<bool>> painted) {
+/// The SDL window alone. Graphics attach to it per runtime (attachGraphics),
+/// which is what lets a dev restart keep the window.
+bool openWindow(WindowState& state, const WindowPlatform& platform, const WindowOptions& options,
+                std::string& error) {
   // A fixed size does not change the window: fullscreen stays the display's own
   // mode, and the GL surface scales the app's frame into it (GlSurface.h).
   SDL_WindowFlags flags = platform.flags;
@@ -399,6 +406,13 @@ bool openWindowAndGraphics(WindowState& state, const WindowPlatform& platform, c
     error = std::string("SDL_CreateWindow failed: ") + SDL_GetError();
     return false;
   }
+  return true;
+}
+
+/// The platform's drawable over the open window + GL surface + `gl` global on
+/// `state.runtime`, in that order.
+bool attachGraphics(WindowState& state, const WindowPlatform& platform, const WindowOptions& options,
+                    std::string& error, std::shared_ptr<std::atomic<bool>> painted) {
   void* drawable = platform.attach(state.window, error);
   if (drawable == nullptr) return false;
 
@@ -437,14 +451,19 @@ bool openWindowAndGraphics(WindowState& state, const WindowPlatform& platform, c
   return true;
 }
 
-void closeWindow(WindowState& state, const WindowPlatform& platform) {
-  // No plane is placed in a window that is going away. The players went with
+/// Undo attachGraphics, after the runtime that drew into it has shut down.
+void detachGraphics(const WindowPlatform& platform) {
+  // No plane is placed in a drawable that is going away. The players went with
   // the runtime, which has shut down by now.
   media::clearVideoHost();
   // Order matters: the GL surface was created over the drawable, and the
   // runtime destroys it on the JS thread during shutdown(). Releasing the
   // drawable before that would leave the context holding a dead one.
   if (platform.detach) platform.detach();
+}
+
+void closeWindow(WindowState& state, const WindowPlatform& platform) {
+  detachGraphics(platform);
   if (state.window != nullptr) {
     SDL_DestroyWindow(state.window);
     state.window = nullptr;
@@ -468,17 +487,24 @@ bool parseSize(const char* text, int& width, int& height) {
 /// The windowed path: same frame source as tvOS -- one tick per iteration of the
 /// loop, servicing requestAnimationFrame -- with SDL's event pump on the main
 /// thread, where AppKit requires it and Wayland expects it.
-int runWindowed(const std::string& path, const WindowOptions& options, const WindowPlatform& platform) {
-  InputRouter::configureHints();
-  if (!SDL_Init(SDL_INIT_VIDEO | InputRouter::requiredSubsystems())) {
-    // No video means no window server: the same "cannot show a window" as a
-    // failed window or GL context, and the status the test rows skip on.
-    log(LogLevel::Error, kTag,
-        std::string("SDL_Init failed: ") + SDL_GetError());
-    return kGraphicsFailed;
-  }
+namespace {
 
-  WindowState state;
+/// What every session in one window shares: the queue that asks for the next
+/// one (screenkit/Launch.h), the bindings each runtime is given beyond the
+/// core's, and whether this is development -- where a failure leaves the window
+/// open to switch from, and Cmd+R reloads.
+struct Sessions {
+  std::shared_ptr<LaunchController> launch = std::make_shared<LaunchController>();
+  std::vector<RuntimeExtension> extensions;
+  bool development = false;
+};
+
+/// One runtime in the open window: created, given graphics, the prelude and the
+/// app, run until the window closes, the app fails, or -- in development -- JS
+/// asks for another session; then torn down to the window. Returns that request,
+/// or nothing to quit. `state.exitCode` says how it went.
+std::optional<LaunchRequest> runSession(WindowState& state, const std::string& path, const WindowOptions& options,
+                                        const WindowPlatform& platform, const Sessions& sessions) {
   RuntimeConfig config;
   config.name = kTag;
   // This page may embed `<iframe>` instances; each of those is given no registry
@@ -486,47 +512,59 @@ int runWindowed(const std::string& path, const WindowOptions& options, const Win
   state.instances = makeInstanceRegistry();
   setInstanceEnvironment(*state.instances, options.domShimPath);
   config.instances = state.instances;
+  config.extensions = sessions.extensions;
   state.runtime = Runtime::create(config);
-  if (!state.runtime) return kRuntimeFailed;
+  if (!state.runtime) {
+    state.exitCode = kRuntimeFailed;
+    return std::nullopt;
+  }
   state.input = std::make_unique<InputRouter>(state.runtime);
   state.viewport = std::make_unique<ViewportEvents>(state.runtime);
   // Input and `resize` follow focus: the focused browsing context is the one
   // that hears from the remote and from the window.
   state.input->setFocusTarget(focusTarget(*state.instances));
 
-  // The package gate, before a window opens and before anything is evaluated.
+  // Everything below that fails tears the session down the same way.
+  auto teardown = [&] {
+    state.input.reset();
+    state.viewport.reset();
+    // Every instance is terminated -- thread joined, heap and GL freed -- before
+    // this page's own runtime goes: a child's context is in this one's share
+    // group.
+    terminateInstances(*state.instances);
+    state.runtime->shutdown();
+    state.runtime.reset();
+    detachGraphics(platform);
+  };
+
+  // The package gate, before anything is evaluated.
   LaunchTarget target;
   std::string error;
   if (!resolveLaunch(state.runtime, path, target, error)) {
     log(LogLevel::Error, kTag, error);
-    state.runtime->shutdown();
-    SDL_Quit();
-    return kBundleFailed;
+    state.exitCode = kBundleFailed;
+    teardown();
+    return std::nullopt;
   }
 
   // Set after every present to whether the frame swapped; see the frame
   // deadline in the loop below for what reads it.
   auto painted = std::make_shared<std::atomic<bool>>(false);
-  if (!openWindowAndGraphics(state, platform, options, error, painted)) {
+  if (!attachGraphics(state, platform, options, error, painted)) {
     log(LogLevel::Error, kTag, error);
-    state.runtime->shutdown();
-    closeWindow(state, platform);
-    return kGraphicsFailed;
+    state.exitCode = kGraphicsFailed;
+    teardown();
+    return std::nullopt;
   }
 
   // After the graphics bootstrap, before the app bundle. Fatal on failure: a
   // runtime with `gl` but no `document` is one an ordinary web build cannot use.
-  if (!evaluateDomShim(state.runtime, options.domShimPath, error)) {
+  if (!evaluateDomShim(state.runtime, options.domShimPath, error) ||
+      !setAssetRoot(state.runtime, target.assetRoot, error)) {
     log(LogLevel::Error, kTag, error);
-    state.runtime->shutdown();
-    closeWindow(state, platform);
-    return kRuntimeFailed;
-  }
-  if (!setAssetRoot(state.runtime, target.assetRoot, error)) {
-    log(LogLevel::Error, kTag, error);
-    state.runtime->shutdown();
-    closeWindow(state, platform);
-    return kRuntimeFailed;
+    state.exitCode = kRuntimeFailed;
+    teardown();
+    return std::nullopt;
   }
 
   log(LogLevel::Log, kTag, engine::description() + ", loading " + target.bundle);
@@ -564,7 +602,10 @@ int runWindowed(const std::string& path, const WindowOptions& options, const Win
   const double frameIntervalMs = pacingOff ? 0.0 : displayFrameIntervalMs(state.window);
   if (pacingOff) log(LogLevel::Log, kTag, "frame pacing off (SCREENKIT_FRAME_PACING=0)");
   double nextFrameMs = static_cast<double>(SDL_GetTicksNS()) / 1.0e6;
-  bool running = result.ok;
+  // A dev client that failed to evaluate still leaves the window to switch from;
+  // anything else that failed ends the run.
+  bool running = result.ok || sessions.development;
+  std::optional<LaunchRequest> next;
   while (running) {
     SDL_Event event;
     // A frame that painted is already paced by the display, so it keeps the loop
@@ -600,6 +641,13 @@ int runWindowed(const std::string& path, const WindowOptions& options, const Win
         running = false;
         continue;
       }
+      // Development: Cmd+R (Ctrl+R off Apple) reloads, as in a browser. Taken
+      // here, before the app sees the key.
+      if (sessions.development && event.type == SDL_EVENT_KEY_DOWN && event.key.key == SDLK_R &&
+          !event.key.repeat && (event.key.mod & (SDL_KMOD_GUI | SDL_KMOD_CTRL)) != 0) {
+        sessions.launch->requestRestart();
+        continue;
+      }
       if (state.input->handleEvent(event)) continue;
       if (state.viewport->handleEvent(event)) continue;
       if (event.type == SDL_EVENT_QUIT ||
@@ -609,6 +657,7 @@ int runWindowed(const std::string& path, const WindowOptions& options, const Win
     }
     if (!running) break;
 
+    if ((next = sessions.launch->takeRequest())) break;
     // A failure the app reported ends the run, whatever it still has scheduled.
     if (appFailed(state.runtime)) {
       state.exitCode = kBundleFailed;
@@ -641,15 +690,90 @@ int runWindowed(const std::string& path, const WindowOptions& options, const Win
   }
   // A quit or close polled in the same iteration the report landed breaks the
   // loop before the check above; the failure still decides the exit status.
-  if (state.exitCode == kOk && appFailed(state.runtime)) state.exitCode = kBundleFailed;
+  if (!next && state.exitCode == kOk && appFailed(state.runtime)) {
+    state.exitCode = kBundleFailed;
+  }
+  teardown();
+  return next;
+}
 
-  state.input.reset();
-  state.viewport.reset();
-  // Every instance is terminated -- thread joined, heap and GL freed -- before
-  // the host returns, and before this page's own runtime goes: a child's context
-  // is in this one's share group.
-  terminateInstances(*state.instances);
-  state.runtime->shutdown();
+}  // namespace
+
+int runWindowed(const std::string& path, const WindowOptions& options, const WindowPlatform& platform) {
+  InputRouter::configureHints();
+  if (!SDL_Init(SDL_INIT_VIDEO | InputRouter::requiredSubsystems())) {
+    // No video means no window server: the same "cannot show a window" as a
+    // failed window or GL context, and the status the test rows skip on.
+    log(LogLevel::Error, kTag,
+        std::string("SDL_Init failed: ") + SDL_GetError());
+    return kGraphicsFailed;
+  }
+
+  // Every session in this window. In development (runtime/dev) one DevSession
+  // for the whole run, so what it caches outlives each runtime; without a dev
+  // server or a launcher there is none, and no runtime gets `__screenkit.dev`.
+  Sessions sessions;
+#if SCREENKIT_DEV_CLIENT
+  const bool go = !options.launcherPath.empty();
+  std::shared_ptr<DevSession> dev;
+  if (!options.devServer.empty() || go) {
+    dev = std::make_shared<DevSession>(sessions.launch, options.devServer, go);
+    dev->setDirectory(options.devServers);
+    dev->setDevice(options.device);
+    sessions.extensions.push_back(devBindings(dev));
+    sessions.development = true;
+    log(LogLevel::Log, kTag,
+        std::string("development: ") + (options.devServer.empty() ? "ScreenKit Go launcher" : options.devServer) +
+            " (Cmd+R reloads)");
+  }
+#endif
+
+  WindowState state;
+  std::string error;
+  if (!openWindow(state, platform, options, error)) {
+    log(LogLevel::Error, kTag, error);
+    closeWindow(state, platform);
+    SDL_Quit();
+    return kGraphicsFailed;
+  }
+
+  // What each session runs: Home is the app itself (ScreenKit Go's is the
+  // launcher), Open a target in its place -- in development a dev server, run
+  // through the dev client. A switch is a fresh runtime in the same window:
+  // nothing of the last one -- listeners, timers, GL objects, singletons --
+  // survives.
+  LaunchRequest current{LaunchRequest::Kind::Home, {}};
+#if SCREENKIT_DEV_CLIENT
+  if (!options.devServer.empty()) current = {LaunchRequest::Kind::Open, options.devServer};
+#endif
+  unsigned switches = 0;
+  for (;;) {
+    std::string target = path;
+    if (current.kind == LaunchRequest::Kind::Open) {
+      target = current.target;
+#if SCREENKIT_DEV_CLIENT
+      if (dev && (target.rfind("http://", 0) == 0 || target.rfind("https://", 0) == 0)) {
+        target = options.devClientPath;
+      }
+#endif
+    }
+#if SCREENKIT_DEV_CLIENT
+    else if (go) {
+      target = options.launcherPath;
+    }
+    if (dev) dev->enter(current.kind == LaunchRequest::Kind::Open ? current.target : std::string());
+#endif
+    std::optional<LaunchRequest> next = runSession(state, target, options, platform, sessions);
+    if (!next) break;
+    state.exitCode = kOk;
+    if (next->kind != LaunchRequest::Kind::Restart) current = *next;
+    const std::string what = current.kind == LaunchRequest::Kind::Home ? std::string("home") : current.target;
+    log(LogLevel::Log, kTag,
+        std::string(sessions.development ? "development: " : "") +
+            (next->kind == LaunchRequest::Kind::Restart ? "restart " : "switch ") + std::to_string(++switches) +
+            " -> " + what);
+  }
+
   closeWindow(state, platform);
   SDL_Quit();
   return state.exitCode;

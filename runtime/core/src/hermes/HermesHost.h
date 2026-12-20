@@ -24,6 +24,10 @@ class NetBinding;
 class InstanceBinding;
 class MediaBinding;
 class MediaRegistry;
+class AudioBinding;
+namespace audio {
+struct AudioOwner;
+}
 namespace text {
 class FontLibrary;
 }
@@ -180,6 +184,13 @@ class HermesHost : public std::enable_shared_from_this<HermesHost> {
   /// thread pauses the runtime) pauses them without waiting for the frozen JS
   /// thread. Made with the host, so it exists before and after the JS thread.
   std::shared_ptr<MediaRegistry> mediaRegistry_;
+
+  /// `__screenkit.audio`: this runtime's AudioContexts and their voices.
+  /// Created and shut down on the JS thread.
+  std::shared_ptr<AudioBinding> audio_;
+  /// Whether this runtime's sound is paused, readable by the mixer on SDL's
+  /// audio thread. Made with the host, like mediaRegistry_.
+  std::shared_ptr<audio::AudioOwner> audioOwner_;
 
   /// `__screenkit.text`: the fonts the 2D canvas draws with. Created and
   /// closed on the JS thread.

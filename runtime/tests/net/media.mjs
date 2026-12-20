@@ -16,6 +16,7 @@
 //     cenc/widevine.mpd        the same segments, ContentProtection for Widevine with a pssh
 //     fairplay/master.m3u8     HLS naming a FairPlay key (skd://), for the key-request path
 //     corrupt/corrupt.mp4      an 'ftyp' box followed by garbage
+//     audio/tone.mp3, tone.wav a 440 Hz tone, 1.5 s, for <audio> and its Web Audio routing
 //
 // and the routes that serve it (`mediaRoute`), statically with Range, plus a
 // fake licence server that records what reached it (`/licence/...`).
@@ -303,6 +304,14 @@ function makeFairPlay(root) {
   writeFileSync(join(dir, 'cert.der'), createHash('sha256').update('screenkit fairplay fixture').digest());
 }
 
+function makeAudio(root) {
+  const dir = join(root, 'audio');
+  mkdirSync(dir, { recursive: true });
+  const tone = ['-f', 'lavfi', '-i', 'sine=frequency=440:sample_rate=44100:duration=1.5', '-ac', '1'];
+  run([...tone, '-c:a', 'libmp3lame', '-b:a', '96k', 'tone.mp3'], dir);
+  run([...tone, '-c:a', 'pcm_s16le', 'tone.wav'], dir);
+}
+
 function makeCorrupt(root) {
   const dir = join(root, 'corrupt');
   mkdirSync(dir, { recursive: true });
@@ -338,6 +347,7 @@ export function prepareMedia(dir) {
   makeCenc(root);
   makeFairPlay(root);
   makeCorrupt(root);
+  makeAudio(root);
   return { root, seconds: (Date.now() - started) / 1000 };
 }
 
@@ -351,6 +361,8 @@ const TYPES = {
   '.ts': 'video/mp2t',
   '.vtt': 'text/vtt',
   '.der': 'application/octet-stream',
+  '.mp3': 'audio/mpeg',
+  '.wav': 'audio/wav',
 };
 
 const liveStarted = Date.now();
