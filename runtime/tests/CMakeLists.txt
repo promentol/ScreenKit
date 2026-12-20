@@ -360,7 +360,7 @@ list(APPEND SCREENKIT_TEST_CASES dev-absent)
 # Web Audio (bindings/Audio.h): each row on SDL's disk driver, so the suite is
 # silent and audio-mix can read back what was mixed.
 list(APPEND SCREENKIT_TEST_CASES audio-context audio-decode audio-mix audio-ended audio-runtime-pause
-     audio-shutdown)
+     audio-shutdown audio-graph-nodes audio-param-automation audio-cycle audio-analyser)
 if(SCREENKIT_DEV_CLIENT)
   list(APPEND SCREENKIT_TEST_CASES dev-bindings dev-location dev-open-home)
 endif()
@@ -461,7 +461,8 @@ list(APPEND SCREENKIT_NET_TEST_CASES
   media-two-players
   media-runtime-pause
   media-shutdown
-  media-collected)
+  media-collected
+  audio-element)
 
 foreach(case IN LISTS SCREENKIT_NET_TEST_CASES)
   add_test(NAME ${case}

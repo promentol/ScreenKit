@@ -1268,8 +1268,9 @@ void domCanvasCreate() {
            std::string("true,true,http://www.w3.org/1999/xhtml,true,true,false,http://www.w3.org/2000/svg,svg:rect,rect"));
 
   // <video> is a media element over the platform's player (AVPlayer here), so
-  // canPlayType answers for what it plays; <audio> plays nothing and answers ""
-  // for every type, as a browser says for a format it cannot play.
+  // canPlayType answers for what it plays. <audio> plays through the same
+  // player, so it answers the same way: "" for Ogg, which AVFoundation does not
+  // play, and "maybe" for MP4 audio.
   CHECK_EQ(domEval(runtime,
                    "var v = document.createElement('video'), a = document.createElement('audio');"
                    "[v instanceof HTMLVideoElement, v instanceof HTMLMediaElement, a instanceof HTMLAudioElement,"
@@ -1277,7 +1278,7 @@ void domCanvasCreate() {
                    " JSON.stringify(v.canPlayType('video/mp4; codecs=\"avc1.42E01E\"')),"
                    " JSON.stringify(a.canPlayType('audio/ogg')), JSON.stringify(a.canPlayType('audio/mp4')),"
                    " v.HAVE_NOTHING, HTMLMediaElement.HAVE_ENOUGH_DATA, v.tagName].join(',');"),
-           std::string("true,true,true,\"maybe\",\"\",\"probably\",\"\",\"\",0,4,VIDEO"));
+           std::string("true,true,true,\"maybe\",\"\",\"probably\",\"\",\"maybe\",0,4,VIDEO"));
 }
 
 // --- matrix row: GL handoff -----------------------------------------------------
@@ -7625,9 +7626,9 @@ run(async function () {
 )JS");
   checkTranscript(got,
       std::string(NET_PER_PLATFORM(
-          "canPlayType mp4=maybe hls=maybe dash= avc=probably audio=\"\"\n",
-          "canPlayType mp4=maybe hls=maybe dash=maybe avc=probably audio=\"\"\n",
-          "canPlayType mp4=maybe hls=maybe dash=maybe avc=probably audio=\"\"\n")) +
+          "canPlayType mp4=maybe hls=maybe dash= avc=probably audio=\"maybe\"\n",
+          "canPlayType mp4=maybe hls=maybe dash=maybe avc=probably audio=\"maybe\"\n",
+          "canPlayType mp4=maybe hls=maybe dash=maybe avc=probably audio=\"maybe\"\n")) +
       "empty: networkState=0 readyState=0 paused=true duration=NaN\n"
       "src: true networkState=2\n"
       "ready: loadstart,durationchange,loadedmetadata,loadeddata,canplay,canplaythrough readyState=4 duration=10 currentSrc=true\n"
@@ -10317,7 +10318,8 @@ run(async function () {
   log([typeof AudioContext, c instanceof BaseAudioContext, c instanceof EventTarget, c.state, c.sampleRate,
        c.destination instanceof AudioDestinationNode, c.destination.numberOfInputs,
        typeof webkitAudioContext, typeof OfflineAudioContext, typeof c.createOscillator,
-       typeof c.createBiquadFilter, typeof c.createAnalyser].join(','));
+       typeof c.createBiquadFilter, typeof c.createAnalyser, typeof AudioWorkletNode,
+       typeof c.createScriptProcessor, typeof c.audioWorklet].join(','));
   var g = c.createGain(), p = c.createStereoPanner(), s = c.createBufferSource();
   log([g instanceof GainNode, g instanceof AudioNode, g.gain instanceof AudioParam, g.gain.value,
        p.pan.minValue, p.pan.maxValue, s instanceof AudioScheduledSourceNode, s.playbackRate.value,
@@ -10342,7 +10344,8 @@ run(async function () {
 });
 )JS");
   checkTranscript(got,
-                  "function,true,true,running,48000,true,1,undefined,undefined,undefined,undefined,undefined\n"
+                  "function,true,true,running,48000,true,1,undefined,function,function,function,function,undefined,"
+                  "undefined,undefined\n"
                   "true,true,true,1,-1,1,true,1,0,false,true\n"
                   "advances true\nsuspended\nstands true\nrunning\nstatechange 2\nclosed\nInvalidStateError");
 }
@@ -10552,6 +10555,345 @@ run(async function () {
   checkTranscript(got, "a later runtime plays");
 }
 
+// --- audio: every node, rendered offline and checked against the spec's math -----------
+const char* kOfflinePrelude = R"JS(
+function render(seconds, channels, build, rate) {
+  rate = rate || 48000;
+  var c = new OfflineAudioContext(channels || 1, Math.round(rate * seconds), rate);
+  var keep = build(c);
+  return c.startRendering().then(function (b) { b.keep = keep; return b; });
+}
+function rms(a, from, to) {
+  var s = 0; from = from || 0; to = to || a.length;
+  for (var i = from; i < to; i++) s += a[i] * a[i];
+  return Math.sqrt(s / (to - from));
+}
+// Periods per second between the first and last upward zero crossing of the
+// last half.
+function frequency(a, rate) {
+  var first = -1, last = -1, n = 0;
+  for (var i = (a.length >> 1) + 1; i < a.length; i++) {
+    if (a[i - 1] < 0 && a[i] >= 0) {
+      var at = i - 1 + a[i - 1] / (a[i - 1] - a[i]);
+      if (first < 0) first = at;
+      last = at;
+      n++;
+    }
+  }
+  return (n - 1) / ((last - first) / rate);
+}
+function constantBuffer(c, values) {
+  var b = c.createBuffer(values.length, c.length, c.sampleRate);
+  for (var ch = 0; ch < values.length; ch++) b.getChannelData(ch).fill(values[ch]);
+  return b;
+}
+function impulse(c) {
+  var b = c.createBuffer(1, c.length, c.sampleRate);
+  b.getChannelData(0)[0] = 1;
+  return b;
+}
+function play(c, buffer, into) {
+  var s = c.createBufferSource();
+  s.buffer = buffer;
+  s.connect(into || c.destination);
+  s.start();
+  return s;
+}
+function firstNonZero(a) { for (var i = 0; i < a.length; i++) if (Math.abs(a[i]) > 1e-6) return i; return -1; }
+)JS";
+
+void audioGraphNodes() {
+  useDiskAudio("nodes");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  domEval(runtime, kOfflinePrelude);
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var b = await render(0.5, 1, function (c) {
+    var o = c.createOscillator(); o.frequency.value = 1000; o.connect(c.destination); o.start();
+  });
+  var x = b.getChannelData(0);
+  log(['sine', Math.round(frequency(x, 48000)), peak(x).toFixed(2), rms(x).toFixed(3)].join(' '));
+  b = await render(0.5, 1, function (c) {
+    var o = new OscillatorNode(c, { type: 'square', frequency: 500 }); o.connect(c.destination); o.start();
+  });
+  x = b.getChannelData(0);
+  // Normalized to a peak of 1, Gibbs overshoot included: the plateau is lower.
+  log(['square', Math.round(frequency(x, 48000)), peak(x) > 0.9 && peak(x) <= 1.0001, rms(x) > 0.75].join(' '));
+  b = await render(0.5, 1, function (c) {
+    var w = c.createPeriodicWave(new Float32Array([0, 0, 0]), new Float32Array([0, 0, 1]));
+    var o = c.createOscillator(); o.setPeriodicWave(w); o.frequency.value = 300; o.connect(c.destination); o.start();
+    return o.type;
+  });
+  log(['custom', b.keep, Math.round(frequency(b.getChannelData(0), 48000))].join(' '));
+
+  // A 1 kHz low-pass passes 100 Hz and stops 5 kHz.
+  function filtered(f) {
+    return render(0.5, 1, function (c) {
+      var o = c.createOscillator(); o.frequency.value = f;
+      var q = new BiquadFilterNode(c, { type: 'lowpass', frequency: 1000 });
+      o.connect(q).connect(c.destination); o.start();
+      var mag = new Float32Array(1), phase = new Float32Array(1);
+      q.getFrequencyResponse(new Float32Array([f]), mag, phase);
+      return mag[0];
+    });
+  }
+  var low = await filtered(100), high = await filtered(5000);
+  log(['lowpass', (rms(low.getChannelData(0), 12000) / Math.SQRT1_2).toFixed(2),
+       (rms(high.getChannelData(0), 12000) / Math.SQRT1_2).toFixed(2), low.keep.toFixed(2), high.keep.toFixed(2)].join(' '));
+
+  b = await render(0.1, 1, function (c) {
+    var d = c.createDelay(1); d.delayTime.value = 0.01; play(c, impulse(c), d); d.connect(c.destination);
+  });
+  log('delay ' + firstNonZero(b.getChannelData(0)));
+
+  b = await render(0.1, 1, function (c) {
+    var w = c.createWaveShaper(); w.curve = new Float32Array([0, 0.5, 1]);
+    play(c, constantBuffer(c, [0]), w); w.connect(c.destination);
+  });
+  log('shaper ' + b.getChannelData(0)[100].toFixed(2));
+
+  b = await render(0.1, 1, function (c) {
+    var v = c.createConvolver(); v.normalize = false;
+    var ir = c.createBuffer(1, 3, c.sampleRate); ir.getChannelData(0).set([0, 0, 0.5]);
+    v.buffer = ir;
+    play(c, impulse(c), v); v.connect(c.destination);
+  });
+  x = b.getChannelData(0);
+  log(['convolver', firstNonZero(x), x[2].toFixed(2)].join(' '));
+
+  b = await render(0.1, 2, function (c) {
+    var split = c.createChannelSplitter(2), merge = c.createChannelMerger(2);
+    play(c, constantBuffer(c, [0.25, 0.75]), split);
+    split.connect(merge, 0, 1); split.connect(merge, 1, 0); merge.connect(c.destination);
+  });
+  log(['swap', b.getChannelData(0)[100].toFixed(2), b.getChannelData(1)[100].toFixed(2)].join(' '));
+
+  b = await render(0.5, 1, function (c) {
+    var k = c.createDynamicsCompressor();
+    var o = c.createOscillator(); o.frequency.value = 200; o.connect(k).connect(c.destination); o.start();
+    return k;
+  });
+  log(['compressor', b.keep.reduction < -6].join(' '));
+
+  b = await render(0.1, 2, function (c) {
+    var p = new PannerNode(c, { positionZ: -2 });   // straight ahead, two units away
+    play(c, constantBuffer(c, [1]), p); p.connect(c.destination);
+  });
+  log(['panner', b.getChannelData(0)[200].toFixed(3), b.getChannelData(1)[200].toFixed(3)].join(' '));
+
+  b = await render(0.1, 2, function (c) {
+    var k = c.createConstantSource(), p = c.createStereoPanner(); p.pan.value = 1;
+    k.connect(p).connect(c.destination); k.start();
+  });
+  log(['stereo', b.getChannelData(0)[100].toFixed(2), b.getChannelData(1)[100].toFixed(2)].join(' '));
+
+  b = await render(0.1, 1, function (c) {
+    var f = c.createIIRFilter([0.5, 0.5], [1]);
+    play(c, constantBuffer(c, [1]), f); f.connect(c.destination);
+  });
+  x = b.getChannelData(0);
+  log(['iir', x[0].toFixed(2), x[1].toFixed(2)].join(' '));
+});
+)JS");
+  checkTranscript(got,
+                  "sine 1000 1.00 0.707\n"
+                  "square 500 true true\n"
+                  "custom custom 600\n"
+                  // Q is in dB for a low-pass: Q 1 resonates a little.
+                  "lowpass 1.01 0.04 1.01 0.04\n"
+                  "delay 480\n"
+                  "shaper 0.50\n"
+                  "convolver 2 0.50\n"
+                  "swap 0.75 0.25\n"
+                  "compressor true\n"
+                  "panner 0.354 0.354\n"
+                  "stereo 0.00 1.00\n"
+                  "iir 0.50 1.00");
+}
+
+// --- audio: AudioParam automation, sample-accurate, and modulation -----------------------
+void audioParamAutomation() {
+  useDiskAudio("automation");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  domEval(runtime, kOfflinePrelude);
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  // A ConstantSource's offset is the param, read straight out at 3000 Hz.
+  function automate(seconds, fn) {
+    return render(seconds, 1, function (c) {
+      var k = c.createConstantSource(); fn(k.offset, c); k.connect(c.destination); k.start(); return k;
+    }, 3000);
+  }
+  var b = await automate(1, function (p) { p.setValueAtTime(0, 0); p.linearRampToValueAtTime(1, 1); });
+  var x = b.getChannelData(0);
+  log(['linear', x[750].toFixed(3), x[1500].toFixed(3), x[2250].toFixed(3)].join(' '));
+  b = await automate(1, function (p) { p.setValueAtTime(1, 0); p.exponentialRampToValueAtTime(0.01, 1); });
+  x = b.getChannelData(0);
+  log(['exponential', x[1500].toFixed(3)].join(' '));
+  b = await automate(1, function (p) { p.setValueAtTime(1, 0); p.setTargetAtTime(0, 0, 0.1); });
+  x = b.getChannelData(0);
+  log(['target', x[300].toFixed(3), x[600].toFixed(3)].join(' '));
+  b = await automate(1, function (p) { p.setValueCurveAtTime(new Float32Array([0, 1, 0]), 0, 1); });
+  x = b.getChannelData(0);
+  log(['curve', x[750].toFixed(2), x[1500].toFixed(2), x[2250].toFixed(2)].join(' '));
+  b = await automate(1, function (p) { p.value = 0.25; p.setValueAtTime(0.75, 0.5); });
+  x = b.getChannelData(0);
+  log(['step', x[1499].toFixed(2), x[1500].toFixed(2)].join(' '));
+  b = await automate(1, function (p) {
+    p.setValueAtTime(0, 0); p.linearRampToValueAtTime(1, 1); p.cancelAndHoldAtTime(0.5);
+  });
+  x = b.getChannelData(0);
+  log(['hold', x[2999].toFixed(2)].join(' '));
+
+  // Modulation: a ConstantSource of 0.5 drives a gain whose own value is 0.
+  b = await render(0.1, 1, function (c) {
+    var g = c.createGain(); g.gain.value = 0;
+    var m = c.createConstantSource(); m.offset.value = 0.5; m.connect(g.gain); m.start();
+    play(c, constantBuffer(c, [1]), g); g.connect(c.destination);
+  });
+  log('modulated ' + b.getChannelData(0)[100].toFixed(2));
+
+  var c = new OfflineAudioContext(1, 300, 3000);
+  var k = c.createConstantSource();
+  k.offset.setValueAtTime(0, 0);
+  k.offset.linearRampToValueAtTime(1, 0.1);
+  log(['getter', k.offset.value, k.offset.defaultValue, k.offset.automationRate].join(' '));
+});
+)JS");
+  checkTranscript(got,
+                  "linear 0.250 0.500 0.750\n"
+                  "exponential 0.100\n"
+                  "target 0.368 0.135\n"
+                  "curve 0.50 1.00 0.50\n"
+                  "step 0.25 0.75\n"
+                  "hold 0.50\n"
+                  "modulated 0.50\n"
+                  "getter 0 1 a-rate");
+}
+
+// --- audio: feedback through a DelayNode, and a cycle without one ------------------------
+void audioCycle() {
+  useDiskAudio("cycle");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  domEval(runtime, kOfflinePrelude);
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var b = await render(0.1, 1, function (c) {
+    var g = c.createGain(), d = c.createDelay(1);
+    g.gain.value = 0.5; d.delayTime.value = 0.01;
+    play(c, impulse(c), g);
+    g.connect(d); d.connect(g); d.connect(c.destination);
+  });
+  var x = b.getChannelData(0);
+  log(['echoes', firstNonZero(x), x[480].toFixed(3), x[960].toFixed(3), x[1440].toFixed(3)].join(' '));
+  b = await render(0.1, 1, function (c) {
+    var a = c.createGain(), z = c.createGain();
+    play(c, constantBuffer(c, [1]), a);
+    a.connect(z); z.connect(a); z.connect(c.destination);
+  });
+  log('no delay ' + peak(b.getChannelData(0)));
+});
+)JS");
+  checkTranscript(got, "echoes 480 0.500 0.250 0.125\nno delay 0");
+}
+
+// --- audio: AnalyserNode -------------------------------------------------------------
+void audioAnalyser() {
+  useDiskAudio("analyser");
+  auto runtime = audioRuntime();
+  if (!runtime) return;
+  domEval(runtime, kOfflinePrelude);
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var a;
+  await render(0.25, 1, function (c) {
+    a = c.createAnalyser(); a.fftSize = 2048; a.smoothingTimeConstant = 0;
+    var o = c.createOscillator(); o.frequency.value = 1500; o.connect(a); a.connect(c.destination); o.start();
+  });
+  var t = new Float32Array(a.fftSize);
+  a.getFloatTimeDomainData(t);
+  var bytes = new Uint8Array(a.frequencyBinCount);
+  a.getByteFrequencyData(bytes);
+  var floats = new Float32Array(a.frequencyBinCount);
+  a.getFloatFrequencyData(floats);
+  // The byte data clamps at maxDecibels, so the peak is found in the floats.
+  var best = 0;
+  for (var i = 1; i < floats.length; i++) if (floats[i] > floats[best]) best = i;
+  var bt = new Uint8Array(a.fftSize);
+  a.getByteTimeDomainData(bt);
+  log([a.frequencyBinCount, peak(t).toFixed(2), best, bytes[best] > 200, floats[best] > floats[10] + 60,
+       Math.max.apply(null, bt) >= 250, Math.min.apply(null, bt) <= 2].join(' '));
+  try { a.fftSize = 1000; } catch (e) { log(e.name); }
+});
+)JS");
+  // 1500 Hz in 2048 bins of 48 kHz: bin 64.
+  checkTranscript(got, "1024 1.00 64 true true true true\nIndexSizeError");
+}
+
+// --- audio: <audio>, and an element routed into the graph --------------------------------
+void audioElement() {
+  const std::string path = useDiskAudio("element");
+  auto f = netFixture();
+  if (!f.ok) return;
+  auto runtime = shakaRuntime(f);
+  if (!runtime) return;
+  const std::string got = netTranscript(runtime, R"JS(
+run(async function () {
+  var a = new Audio(MEDIA + '/audio/tone.mp3');
+  log([a instanceof HTMLAudioElement, a.preload, a.canPlayType('audio/mpeg') !== ''].join(' '));
+  var seen = [];
+  ['loadedmetadata', 'play', 'playing', 'pause', 'ended'].forEach(function (t) {
+    a.addEventListener(t, function () { seen.push(t); });
+  });
+  await a.play();
+  await until(function () { return a.currentTime > 0.3; }, 10000);
+  a.pause();
+  await until(function () { return seen.indexOf('pause') >= 0; });
+  log(['paused', a.paused, Math.abs(a.duration - 1.5) < 0.1].join(' '));
+  a.currentTime = 1.2;
+  await a.play();
+  await until(function () { return a.ended; }, 10000);
+  log(seen.filter(function (t, i) { return seen.indexOf(t) === i; }).join(','));
+
+  // Routed into Web Audio: the graph plays the element's file.
+  var c = new AudioContext();
+  var w = new Audio(MEDIA + '/audio/tone.wav');
+  var node = c.createMediaElementSource(w);
+  log([node instanceof MediaElementAudioSourceNode, node.mediaElement === w].join(' '));
+  try { c.createMediaElementSource(w); } catch (e) { log(e.name); }
+  node.connect(c.destination);
+  await w.play();
+  await until(function () { return w.ended; }, 10000);
+  await sleep(300);
+  log('routed played');
+});
+)JS");
+  checkTranscript(got,
+                  "true auto true\n"
+                  "paused true true\n"
+                  // play() before the metadata: `play` first, as a browser fires it.
+                  "play,loadedmetadata,playing,pause,ended\n"
+                  "true true\n"
+                  "InvalidStateError\n"
+                  "routed played");
+  runtime->shutdown();
+  // The routed element went through the graph to the device: a 440 Hz tone
+  // in the disk driver's output, not silence.
+  std::ifstream in(path, std::ios::binary);
+  std::vector<char> raw((std::istreambuf_iterator<char>(in)), std::istreambuf_iterator<char>());
+  const size_t frames = raw.size() / (sizeof(float) * 2);
+  const float* s = reinterpret_cast<const float*>(raw.data());
+  double sum = 0;
+  for (size_t i = 0; i < frames; ++i) sum += static_cast<double>(s[i * 2]) * s[i * 2];
+  const double rms = frames ? std::sqrt(sum / static_cast<double>(frames)) : 0;
+  CHECK(rms > 0.05);
+  if (!(rms > 0.05)) std::fprintf(stderr, "  routed element: %zu frames, rms %.4f\n", frames, rms);
+  std::remove(path.c_str());
+}
+
 void devAbsent() {
   auto runtime = screenkit::Runtime::create(testConfig());
   CHECK(runtime != nullptr);
@@ -10707,6 +11049,11 @@ const std::map<std::string, std::function<void()>>& cases() {
       {"audio-ended", audioEnded},
       {"audio-runtime-pause", audioRuntimePause},
       {"audio-shutdown", audioShutdown},
+      {"audio-graph-nodes", audioGraphNodes},
+      {"audio-param-automation", audioParamAutomation},
+      {"audio-cycle", audioCycle},
+      {"audio-analyser", audioAnalyser},
+      {"audio-element", audioElement},
 #if SCREENKIT_DEV_CLIENT
       {"dev-bindings", devBindings},
       {"dev-location", devLocation},

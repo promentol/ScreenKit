@@ -23,26 +23,33 @@ std::shared_ptr<audio::AudioOwner> makeAudioOwner();
 /// clocks stand still until it resumes. Any thread; idempotent.
 void setAudioRuntimePaused(audio::AudioOwner& owner, bool paused);
 
-/// Install `__screenkit.audio`: the narrow handle API Web Audio is built on
-/// (runtime/js/README.md, "Audio"), over audio::Engine.
+/// Install `__screenkit.audio`: the handle API Web Audio is built on
+/// (runtime/js/README.md, "Audio"), over the native graph (core/src/audio/).
 ///
 ///   capabilities() -> {available, problem, sampleRate, formats}
 ///   onevent = function (type, payload) {...}                 set by the shim
-///   createContext() -> ctx        throws when there is no audio device
+///   createContext() -> ctx          a realtime context; throws with no device
+///   createOffline(channels, length, sampleRate) -> ctx
 ///   suspend(ctx) · resume(ctx) · close(ctx) · currentTime(ctx) -> seconds
+///   createNode(ctx, type, {numeric options}) -> {id}   collected with its JS object
+///     (the destination is node 1, the AudioListener's params are on node 2)
+///   connect(ctx, from, output, to, input) · connectParam(ctx, from, output, to, param)
+///   disconnect(ctx, from, output|-1, to|0, input|-1) · disconnectParam(...)
+///   param(ctx, node, name, op, value, time, extra, curve)
+///   set(ctx, node, name, number|string|Float32Array) · coefficients(ctx, node, name, a, b)
+///   setBuffer(ctx, node, pcm|null, normalize) · start(ctx, node, when, offset, duration)
+///   stop(ctx, node, when) · readSamples(ctx, node, Float32Array) · readValue(ctx, node)
+///   startRendering(ctx) · suspendAt(ctx, frame)
 ///   createBuffer([ArrayBuffer of float32 per channel], sampleRate) -> pcm
-///   decode(ArrayBuffer) -> serial            on a worker thread; then one of
-///     decoded {serial, pcm, channels: [ArrayBuffer...], sampleRate, length}
-///     decodeError {serial, message}
-///   start(ctx, pcm, when, offset, duration, {rate, ll, rl, lr, rr, loop,
-///         loopStart, loopEnd}) -> voice
-///   update(voice, {...the same...}) · stop(voice, when)
-///     ended {voice}                  once, when it plays out or reaches stop()
+///   decode(ArrayBuffer) -> serial            on a worker thread
 ///
-/// `pcm` is an opaque object carrying the samples natively; a decoded buffer's
-/// `channels` are the very memory the mixer reads, so getChannelData() needs no
-/// copy. Events arrive as event-loop tasks, in order, behind the freeze gate;
-/// the loop is held non-idle while a decode is pending or a voice is live.
+///   events: ended {context, node} · elementEnded {context, node} ·
+///     decoded {serial, pcm, channels, sampleRate, length} · decodeError {serial, message} ·
+///     offlineSuspended {context, frame} · offlineComplete {context, pcm, channels, ...}
+///
+/// Commands reach the graph at its next quantum boundary. Events arrive as
+/// event-loop tasks, in order, behind the freeze gate; the loop is held
+/// non-idle while a decode, an offline render or a started source is pending.
 /// `__screenkit` must already exist (installHostIO). JS thread only.
 std::shared_ptr<AudioBinding> installAudio(facebook::jsi::Runtime& runtime, std::shared_ptr<JsExecutor> executor,
                                            std::shared_ptr<EventLoop> loop,

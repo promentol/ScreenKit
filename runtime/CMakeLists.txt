@@ -164,6 +164,9 @@ add_library(screenkit-core STATIC
   core/src/Log.cpp
   core/src/audio/AudioDecode.cpp
   core/src/audio/AudioEngine.cpp
+  core/src/audio/Fft.cpp
+  core/src/audio/Graph.cpp
+  core/src/audio/Nodes.cpp
   core/src/bindings/Audio.cpp
   core/src/bindings/Canvas.cpp
   core/src/bindings/Console.cpp
