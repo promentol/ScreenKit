@@ -389,7 +389,7 @@ bool openWindow(WindowState& state, const WindowPlatform& platform, const Window
     flags |= SDL_WINDOW_RESIZABLE;
   }
   if (platform.beforeWindow) platform.beforeWindow();
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && SCREENKIT_LINUX_VIDEO_PLANE
   // SDL_WINDOW_TRANSPARENT, so a <video>'s plane beneath this window can be
   // seen: without it SDL declares the whole surface opaque on every configure
   // (SDL_waylandwindow.c, SetSurfaceOpaqueRegion), overwriting the region the
@@ -442,7 +442,7 @@ bool attachGraphics(WindowState& state, const WindowPlatform& platform, const Wi
     host.displayHeight = mode->h;
   }
   media::setVideoHost(host);
-#if defined(__linux__) && !defined(__ANDROID__)
+#if defined(__linux__) && !defined(__ANDROID__) && SCREENKIT_LINUX_VIDEO_PLANE
   // The window is transparent so a video plane below it shows (linux/HostMain.cpp);
   // this puts back the opaque region SDL would otherwise have declared, until a
   // plane cuts it open.

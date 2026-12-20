@@ -16,7 +16,12 @@ buffering, ABR, decoding, DRM and presentation:
 |---|---|
 | tvOS, macOS | AVPlayer / AVFoundation |
 | Android TV, Fire TV | Media3 ExoPlayer |
-| Embedded Linux | libvlc |
+| Linux (Batocera, desktop) | libvlc, when the app turns video on |
+
+On Linux `<video>` is **off by default**: the host then needs no libvlc or Wayland, so it starts on any
+distribution, handheld firmware or Flatpak runtime, and `<video>` reports no player. An app that plays
+video sets `"screenkit": { "linux": { "video": true } }`, which builds the `desktop` and `batocera`
+formats with libvlc (see [the CLI reference](/reference/cli/#screenkit-build-linux)).
 
 ## Shaka code runs unmodified
 

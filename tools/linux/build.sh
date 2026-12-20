@@ -1,11 +1,18 @@
 #!/bin/sh
 # The Linux host for one CPU, built in Docker, for `screenkit build linux`:
 #
-#   sh tools/linux/build.sh <x86_64|arm64|armhf> [hermes|spidermonkey]
+#   sh tools/linux/build.sh <x86_64|arm64|armhf> [hermes|spidermonkey] [novideo|video]
 #
 # Prints the build directory on its last line. Inside it: screenkit-host, the
-# prelude, vlc-plugins/, and sdl/lib with the SDL3 and SDL3_ttf it was linked
-# against -- what packages/cli/src/linux.js assembles into the app.
+# prelude, sdl/lib with the SDL3 and SDL3_ttf it was linked against, deps/ with
+# every other library the host needs that a target system may lack (OpenSSL,
+# FreeType, HarfBuzz, libstdc++...), and, with video, vlc-plugins/ -- what
+# packages/cli/src/linux.js assembles into the app.
+#
+# `novideo` (the default, SCREENKIT_LINUX_MEDIA=OFF) links no libvlc, Wayland,
+# libdrm or GBM, so the host starts on any distribution, handheld firmware or
+# Flatpak runtime; `video` links them for <video>, for Batocera or a desktop
+# with libvlc.
 #
 # Needs Docker; a CPU other than the Mac's runs under QEMU (Docker Desktop's
 # binfmt), slowly the first time. The build trees stay in
@@ -14,6 +21,7 @@ set -eu
 
 ARCH=${1:?usage: build.sh <x86_64|arm64|armhf> [hermes|spidermonkey]}
 ENGINE=${2:-hermes}
+VIDEO=${3:-novideo}
 HERE=$(cd "$(dirname "$0")" && pwd)
 ROOT=$(cd "$HERE/../.." && pwd)
 PREBUILTS=${SCREENKIT_PREBUILTS:-$HOME/.screenkit/prebuilts}
@@ -25,6 +33,7 @@ case "$ARCH" in
   *) echo "build.sh: unknown arch $ARCH (x86_64 | arm64 | armhf)" >&2; exit 2 ;;
 esac
 case "$ENGINE" in hermes|spidermonkey) ;; *) echo "build.sh: engine hermes or spidermonkey" >&2; exit 2 ;; esac
+case "$VIDEO" in video) MEDIA=ON ;; novideo) MEDIA=OFF ;; *) echo "build.sh: video or novideo" >&2; exit 2 ;; esac
 TARGET=linux-$ARCH
 
 # SDL as tools/batocera/pi.sh pins it: the release the Linux host is tested with.
@@ -35,6 +44,7 @@ TTF_SHA256=63547d58d0185c833213885b635a2c0548201cc8f301e6587c0be1a67e1e045d
 
 BUILD_NAME=release-linux-$ARCH
 [ "$ENGINE" = spidermonkey ] && BUILD_NAME=$BUILD_NAME-sm
+[ "$VIDEO" = video ] && BUILD_NAME=$BUILD_NAME-video
 BUILD=$ROOT/runtime/build/$BUILD_NAME
 
 say() { echo "[linux $ARCH] $*" >&2; }
@@ -53,7 +63,7 @@ docker build -q --platform "$PLATFORM" -t "$IMAGE" "$HERE" >/dev/null
 say "build: SDL3 $SDL_VERSION, SDL3_ttf $TTF_VERSION, screenkit-host ($ENGINE) in $BUILD"
 docker run --rm --platform "$PLATFORM" \
   -v "$ROOT:/screenkit" -v "$PREBUILTS:/prebuilts:ro" \
-  -e BUILD_NAME="$BUILD_NAME" -e ENGINE="$ENGINE" -e TARGET="$TARGET" \
+  -e BUILD_NAME="$BUILD_NAME" -e ENGINE="$ENGINE" -e TARGET="$TARGET" -e MEDIA="$MEDIA" \
   -e SDL_VERSION="$SDL_VERSION" -e SDL_SHA256="$SDL_SHA256" -e TTF_VERSION="$TTF_VERSION" -e TTF_SHA256="$TTF_SHA256" \
   "$IMAGE" sh -c '
     set -e
@@ -86,9 +96,28 @@ docker run --rm --platform "$PLATFORM" \
     fi
     PKG_CONFIG_PATH=$SDL/lib/pkgconfig cmake -S /screenkit/runtime -B $B -G Ninja \
       -DCMAKE_BUILD_TYPE=Release -DSCREENKIT_BUILD_TESTS=OFF -DSCREENKIT_ENGINE=$ENGINE \
-      -DSCREENKIT_TARGET=$TARGET -DSCREENKIT_PREBUILTS=/prebuilts >/tmp/configure.log \
-      || { cat /tmp/configure.log; exit 1; }
-    cmake --build $B --target screenkit-host'
+      -DSCREENKIT_TARGET=$TARGET -DSCREENKIT_PREBUILTS=/prebuilts -DSCREENKIT_LINUX_MEDIA=$MEDIA \
+      >/tmp/configure.log || { cat /tmp/configure.log; exit 1; }
+    cmake --build $B --target screenkit-host
+    # Every library the host and SDL load that a target may not have, copied
+    # beside them: what ldd resolves, less what must be the system'"'"'s own --
+    # glibc, the GPU driver (EGL, GLES, GBM, DRM), the display (Wayland, X11),
+    # the sound server and device access (ALSA, PulseAudio, udev, D-Bus), and
+    # libvlc, which only the video build links and Batocera provides.
+    rm -rf $B/deps && mkdir -p $B/deps
+    ENGINE_LIBS=$(dirname "$(find /prebuilts/hermes -path "*/$TARGET/lib/libhermesvm.so" | head -1)" 2>/dev/null || true)
+    LD_LIBRARY_PATH="$SDL/lib:$ENGINE_LIBS:/screenkit/tools/spidermonkey/dist/$TARGET/lib" \
+      ldd $B/screenkit-host $SDL/lib/libSDL3.so.0 $SDL/lib/libSDL3_ttf.so.0 2>/dev/null \
+      | awk '"'"'/=> \//{print $1" "$3}'"'"' | sort -u | while read -r name path; do
+        case "$name" in
+          libc.so*|libm.so*|libdl.so*|librt.so*|libpthread.so*|ld-linux*|libresolv.so*|libutil.so*) continue ;;
+          libEGL*|libGL*|libGLES*|libgbm*|libdrm*|libwayland*|libX*|libxcb*|libxkbcommon*) continue ;;
+          libasound*|libpulse*|libudev*|libdbus*|libsystemd*|libvlc*|libSDL3*) continue ;;
+          libhermesvm*|libicu*|libmozjs*|libjsi*) continue ;;
+        esac
+        cp -L "$path" $B/deps/
+      done
+    ls $B/deps'
 if [ "$ENGINE" = spidermonkey ] && [ "$ARCH" = arm64 ]; then
   # The prelude precompiled, eagerly: it runs in full before every app. Only
   # where screenkit-smc has an image for this CPU (tools/spidermonkey).

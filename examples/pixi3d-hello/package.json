@@ -1,0 +1,32 @@
+{
+  "name": "screenkit-example-pixi3d-hello",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Pixi3D on PixiJS 7: a lit PBR scene with an orbit camera you drag, scroll and tap, under a 2D Pixi HUD -- built with Vite, run on ScreenKit.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "build:screenkit": "screenkit build",
+    "screenkit:dev": "screenkit dev",
+    "screenkit:build": "screenkit build",
+    "screenkit:run": "screenkit run macos"
+  },
+  "dependencies": {
+    "pixi.js": "^7.4.3",
+    "pixi3d": "^2.5.0"
+  },
+  "devDependencies": {
+    "@screenkit/cli": "*",
+    "@screenkit/vite-plugin": "*",
+    "@vitejs/plugin-legacy": "^8.2.3",
+    "terser": "^5.51.2",
+    "vite": "^8.2.2"
+  },
+  "screenkit": {
+    "appId": "dev.screenkit.pixi3d",
+    "name": "Pixi3D",
+    "backgroundColor": "#0f1420"
+  }
+}

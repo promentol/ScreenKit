@@ -90,6 +90,11 @@ bool createFixedTarget(SDL_Window* window, SDL_GLContext appContext, int width, 
 /// blend the desktop through the letterbox bars and through any page that
 /// cleared transparent.
 bool onWayland() {
+#if !SCREENKIT_LINUX_VIDEO_PLANE
+  // Built without the media stack (SCREENKIT_LINUX_MEDIA=OFF): no video plane
+  // goes beneath the window, so it is opaque everywhere, as on X11.
+  return false;
+#endif
   static const bool wayland = [] {
     const char* driver = SDL_GetCurrentVideoDriver();
     return driver != nullptr && std::strcmp(driver, "wayland") == 0;

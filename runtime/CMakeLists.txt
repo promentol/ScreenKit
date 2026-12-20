@@ -103,6 +103,10 @@ set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${SCREENKIT_RUNT
 message(STATUS "runtimeVersion ${SCREENKIT_RUNTIME_VERSION}")
 
 option(SCREENKIT_BUILD_TESTS "Build runtime/tests" ON)
+# Off by default: a Linux host then links no libvlc, Wayland, libdrm or GBM and
+# starts on any distribution, handheld firmware or Flatpak runtime. Batocera, which
+# has them, turns it on (tools/batocera/pi.sh; "linux": { "video": true }).
+option(SCREENKIT_LINUX_MEDIA "Linux: <video> through libvlc on Wayland (links libvlc, Wayland, libdrm, GBM)" OFF)
 # The development client (runtime/dev: `__screenkit.dev`, dev-client.js, LAN
 # discovery): what `screenkit dev` and ScreenKit Go run an app through. A library
 # of its own, outside the core, linked into the host only when this is on. On by
@@ -331,7 +335,7 @@ elseif(ANDROID)
   # sysroot; nothing else is linked.
   target_sources(screenkit-core PRIVATE core/src/media/MediaPlayerAndroid.cpp)
   # [/android-media]
-elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
+elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux" AND SCREENKIT_LINUX_MEDIA)
   # [linux-media]
   # libvlc -- the image's VLC 3.0.21 -- plays; its pictures come out through
   # libvlc's memory output into linear dma-bufs committed to a Wayland subsurface
@@ -359,6 +363,9 @@ elseif(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     ${_wl_sources})
   target_include_directories(screenkit-core PRIVATE "${_wl_dir}")
   target_link_libraries(screenkit-core PRIVATE vlc::vlc wayland::client libdrm::drm gbm::gbm)
+  # The window is transparent on Wayland so the video plane beneath it shows
+  # (host/Host.cpp, gfx/GlSurfaceSdl.cpp); without the media stack it stays opaque.
+  target_compile_definitions(screenkit-core PUBLIC SCREENKIT_LINUX_VIDEO_PLANE=1)
 
   # The ScreenKit VLC plugin (core/src/media/linux/vlc-plugin/): a VLC module
   # VLC loads itself, from VLC_PLUGIN_PATH, which the player points at the

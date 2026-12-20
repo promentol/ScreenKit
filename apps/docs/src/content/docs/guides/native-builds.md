@@ -12,7 +12,7 @@ host: a build only adds a package, an identity and images to it.
 | `screenkit build android` | an APK or (`--aab`) App Bundle for arm64-v8a, armeabi-v7a and x86_64 | ✅ run on a Chromecast with Google TV |
 | `screenkit build macos` | a universal Mac app (arm64 + x86_64) with everything inside | ✅ arm64 run; the universal join is new |
 | `screenkit build tvos`, `ios` | an `.app` for the simulator, or signed for a device with an `.ipa` | 🚧 new |
-| `screenkit build linux` | a folder and `.tar.gz` per CPU: x86_64, arm64, armhf | 🚧 new, built in Docker |
+| `screenkit build linux` | per CPU (x86_64, arm64, armhf): a desktop tarball with an installer, a Batocera port, a PortMaster port, or a Flatpak | 🚧 new, built in Docker |
 | `screenkit build windows --host <dir>` | a folder and `.zip` around a Windows host build | 🚧 the Windows host is not written yet |
 
 The [CLI reference](/reference/cli/) lists every option.

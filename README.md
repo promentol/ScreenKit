@@ -13,7 +13,7 @@ brings it to screens those tools don't reach.
 
 - 🎯 **No HTML, no CSS. Just WebGL and the web APIs.** Your app draws to a `<canvas>`, and there is no layout engine or stylesheet to fight. In exchange you get every pixel of the GPU and a start-up measured in seconds, not a browser boot:
   - **Graphics:** WebGL, WebGL2 and Canvas2D (text, images, pixels).
-  - **Input:** keyboard and TV remote events, and the Gamepad API with rumble.
+  - **Input:** keyboard and TV remote events, the Gamepad API with rumble, and mouse, wheel and touch as the DOM's pointer, mouse and touch events.
   - **Network:** `fetch`, `XMLHttpRequest`, `WebSocket` and `EventSource`.
   - **Storage:** `localStorage`, persistent on the device (`NSUserDefaults` on Apple TV, the app's private files on Android TV and Linux), and `sessionStorage`.
   - **Timing:** `requestAnimationFrame`, timers and `performance`.
@@ -38,7 +38,7 @@ ScreenKit is built for two kinds of developers.
 
 You make games with PixiJS, Phaser or another WebGL engine, and you want them on a TV, a console,
 a gaming handheld or the desktop as a real native app, not wrapped in Electron or a WebView.
-ScreenKit runs your game's build as it is, played with a gamepad, remote or keyboard.
+ScreenKit runs your game's build as it is, played with a gamepad, remote, keyboard, mouse or touch screen.
 
 > 🤝 **Free onboarding and support.** Do you have a game built with PixiJS, Phaser, Construct or another
 > HTML5 engine that you want to launch on TVs, handhelds or the desktop? We'll help you port it and
@@ -51,7 +51,8 @@ ScreenKit runs your game's build as it is, played with a gamepad, remote or keyb
 | [KAPLAY](https://kaplayjs.com) | ✅ runs, with sound (`examples/kaplay-hello`) |
 | [Howler.js](https://howlerjs.com) (sound library) | ✅ runs, Web Audio and `<audio>` (`examples/howler-hello`) |
 | Sudoku, a complete TV game (PixiJS + `@pixi/sound`) | ✅ ten levels, remote-driven menus (`examples/pixi-sudoku`) |
-| [three.js](https://threejs.org) | ✅ runs (`examples/threejs-cube`) |
+| [three.js](https://threejs.org) | ✅ runs (`examples/threejs-cube`, `examples/threejs-stress`) |
+| [Pixi3D](https://pixi3d.org) (on PixiJS 7) | ✅ runs: PBR, an orbit camera, picking (`examples/pixi3d-hello`) |
 | [Construct 3](https://www.construct.net) (HTML5 export) | 📋 planned |
 | Any WebGL / WebGL2 engine | should work if it fits the [environment contract](runtime/js/README.md) |
 
@@ -168,6 +169,7 @@ gets it onto consoles, TV sticks and 1 GB handhelds that a browser engine doesn'
 | `localStorage`, `sessionStorage` | ✅ | ✅ | ✅ persistent |
 | IndexedDB | ✅ | ✅ | ❌ |
 | Gamepad API | ✅ | ⚠️ varies by WebView | ✅ with rumble |
+| Mouse, wheel, touch | ✅ | ✅ | ✅ pointer, mouse and touch events, in a browser's order |
 | Web Workers, `OffscreenCanvas` | ✅ | ✅ | ❌ |
 | `<iframe>` | ✅ | ✅ | ✅ as a second runtime, with `postMessage` |
 | Node.js APIs | ✅ | ❌ (plugins instead) | ❌ |

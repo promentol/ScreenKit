@@ -6,14 +6,15 @@
 //   android   an APK or App Bundle for the ABIs asked for (src/android.js)
 //   macos     a Mac app, universal arm64 + x86_64 (src/apple.js)
 //   tvos, ios an .app for the simulator, or signed for a device with an .ipa (src/apple.js)
-//   linux     a folder and tarball per CPU: x86_64, arm64, armhf (src/linux.js)
+//   linux     x86_64, arm64, armhf, as a desktop tarball, a Batocera port, a
+//             PortMaster port or a Flatpak (src/linux.js)
 //   windows   a folder and zip around a Windows host build (src/windows.js)
 
 import { resolve } from 'node:path'
 
 import { ABI_TARGETS, DEFAULT_ABIS, androidConfig, buildAndroid, parseAbis } from '../android.js'
 import { MACOS_ARCHES, buildMacos, buildUikit, parseArches } from '../apple.js'
-import { LINUX_ARCHES, buildLinux } from '../linux.js'
+import { LINUX_ARCHES, buildLinux, parseFormats } from '../linux.js'
 import { WINDOWS_ARCHES, buildWindows } from '../windows.js'
 import { appConfig } from '../config.js'
 import { parseArgs } from '../args.js'
@@ -29,7 +30,7 @@ export const USAGE = `usage: screenkit build [--root <dir>] [--bundler <name>] [
        screenkit build android [--abi <abis>] [--release] [--aab] [android options]
        screenkit build macos [--arch arm64,x86_64] [--fullscreen]
        screenkit build tvos|ios [--device --sign <identity> --profile <file>]
-       screenkit build linux [--arch x86_64,arm64,armhf] [--window]
+       screenkit build linux [--arch x86_64,arm64,armhf] [--format desktop,batocera,portmaster,flatpak] [--window]
        screenkit build windows --host <dir>
 
   Build the app with the bundler it already uses and its ScreenKit config
@@ -67,8 +68,15 @@ export const USAGE = `usage: screenkit build [--root <dir>] [--bundler <name>] [
   --sign <identity>   the signing identity (security find-identity -p codesigning)
   --profile <file>    the .mobileprovision for the app id
 
-  linux: dist-linux/<id>-<version>-<arch>/ and a .tar.gz each, built in Docker
+  linux: in dist-linux/, the host built in Docker per CPU
   --arch <list>       x86_64, arm64, armhf (default: all three; screenkit.linux.arches)
+  --format <list>     desktop    a folder and .tar.gz with install.sh (the default)
+                      batocera   a ports/ zip for /userdata/roms
+                      portmaster a PortMaster port, every CPU in one zip
+                      flatpak    a manifest, and the .flatpak where flatpak-builder is
+                      (screenkit.linux.formats)
+  <video> is off on Linux; "linux": { "video": true } turns it on for desktop and
+  batocera, where libvlc can be installed
   --window            open in a window rather than fullscreen (screenkit.linux.window)
 
   windows: dist-windows/<id>-<version>-x86_64/ and a .zip
@@ -76,7 +84,7 @@ export const USAGE = `usage: screenkit build [--root <dir>] [--bundler <name>] [
 
 export const OPTIONS = {
   values: ['--root', '--bundler', '--mode', '--out', '--abi', '--app-id', '--name', '--version-name',
-           '--version-code', '--keystore', '--key-alias', '--android-out', '--engine', '--icon', '--splash', '--arch', '--sign', '--profile', '--host'],
+           '--version-code', '--keystore', '--key-alias', '--android-out', '--engine', '--icon', '--splash', '--arch', '--sign', '--profile', '--host', '--format'],
   flags: ['--release', '--aab', '--fullscreen', '--device', '--window'],
 }
 
@@ -173,13 +181,14 @@ async function buildUikitApp(platform, root, values, flags, overrides) {
 async function buildLinuxApp(root, values, flags, overrides) {
   const config = appConfig(root, 'linux', overrides)
   const arches = parseArches(values.arch ?? config.platformConfig.arches, LINUX_ARCHES)
+  const formats = parseFormats(values.format ?? config.platformConfig.formats)
   const engines = Object.fromEntries(arches.map((arch) => [arch, resolveEngine('linux', arch, config.engine)]))
   announceEngine(Object.values(engines))
   for (const arch of arches) console.log(`[screenkit] linux ${arch}: ${describeEngine(engines[arch])}`)
   // A SpiderMonkey host runs the package's source (app.js) beside the bytecode.
   const spidermonkey = Object.values(engines).some((e) => e.engine === 'spidermonkey') ? 'source' : ''
   const pkgDir = await buildPackage({ root, bundler: values.bundler, mode: values.mode, out: values.out, spidermonkey })
-  buildLinux({ root, pkgDir, arches, engines, config,
+  buildLinux({ root, pkgDir, arches, engines, config, formats,
                fullscreen: !(flags.window || config.platformConfig.window) })
   return 0
 }

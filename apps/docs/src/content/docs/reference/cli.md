@@ -183,15 +183,27 @@ compiled with `actool`. Always Hermes: Apple allows no JIT. iOS opens in landsca
 ### screenkit build linux
 
 ```sh
-screenkit build linux [--arch x86_64,arm64,armhf] [--window]
+screenkit build linux [--arch x86_64,arm64,armhf] [--format desktop,batocera,portmaster,flatpak] [--window]
 ```
 
-A self-contained folder and a `.tar.gz` per CPU in `dist-linux/`: the host with its own SDL3 and SDL3_ttf
-(built from pinned sources) and engine, the package, a launcher script named for the app id, and a
-`.desktop` file with icons. EGL/GLES, OpenSSL and the media stack (libvlc) come from the system. Each CPU
-is built in Docker (`tools/linux/build.sh`, Debian 12, so glibc 2.36 or newer); a CPU other than the
-build machine's runs under QEMU. SpiderMonkey is the engine where it is built (arm64 today), Hermes
-elsewhere.
+The app for Linux, per CPU, in the formats Linux games are installed in. Each CPU's host is built in
+Docker (`tools/linux/build.sh`, Debian 12, so glibc 2.36 or newer) and carries its own SDL3, SDL3_ttf,
+engine and every library a target may lack (OpenSSL, FreeType...); the GPU driver, the display and the
+sound server are always the device's own.
+
+| Format | What you get | `<video>` |
+|---|---|---|
+| `desktop` (default) | `dist-linux/<id>-<version>-<arch>/` and a `.tar.gz`: the launcher, a `.desktop` entry, icons, and `install.sh`, which installs it for the user in `~/.local` (`--uninstall` removes it) | off; `"video": true` turns it on (needs libvlc) |
+| `batocera` | `<id>-<version>-batocera-<arch>.zip` of `ports/`, to unzip into `/userdata/roms`: the script listed under Ports, its `.keys` (Hotkey + Start quits), an image and a `gamelist.xml` entry | off; `"video": true` turns it on (Batocera has libvlc and Wayland) |
+| `portmaster` | `<slug>.zip`, a [PortMaster](https://portmaster.games) port: `<Name>.sh` and `<slug>/` with `port.json`, `gameinfo.xml`, a screenshot and cover, and a folder per CPU (`aarch64`, `armhf`, `x86_64`), picked at launch. Saves stay in the port's `conf/` | off |
+| `flatpak` | `flatpak-<arch>/<id>.yml` over the built files (runtime `org.freedesktop.Platform` 24.08), and the `.flatpak` bundle where `flatpak-builder` is installed. x86_64 and aarch64 | off |
+
+`<video>` is off by default on Linux: the host links no libvlc, Wayland, libdrm or GBM, so it starts
+on any distribution, handheld firmware or Flatpak runtime, and `<video>` reports no player. An app
+that plays video sets `"linux": { "video": true }`, which turns it on for `desktop` and `batocera`.
+
+`screenkit.linux` in `package.json` takes `arches`, `formats`, `video`, `window`, `description` and
+`portmaster.genres`. SpiderMonkey is the engine where it is built (arm64 today), Hermes elsewhere.
 
 ### screenkit build windows
 

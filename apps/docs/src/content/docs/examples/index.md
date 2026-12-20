@@ -37,6 +37,7 @@ what the screen is about to show. No screen recording, no simulator, no window m
 | [KAPLAY hello world](/examples/kaplay-hello/) | does KAPLAY run, with its sound and music? |
 | [Howler.js hello world](/examples/howler-hello/) | do both of Howler's audio paths play? |
 | [Solid TV hello world](/examples/solidtv-hello/) | does a Solid TV app run, focus and all? |
+| [Pixi3D hello world](/examples/pixi3d-hello/) | 3D on Pixi 7: an orbit camera, picking, a 2D HUD over it |
 
 ## Running one
 

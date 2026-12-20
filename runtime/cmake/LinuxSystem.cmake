@@ -116,6 +116,17 @@ else()
   message(STATUS "OpenSSL ${OPENSSL_VERSION} from the system")
 endif()
 
+# Only with SCREENKIT_LINUX_MEDIA=ON, which is off by default: without it there
+# is no libvlc, Wayland, libdrm or GBM to link, so the host starts on any
+# distribution, handheld firmware or Flatpak runtime, and `<video>` reports no
+# player, as on a platform without one (MediaPlayerUnavailable.cpp). Batocera
+# builds turn it on (tools/batocera/pi.sh), and `screenkit build linux` does for
+# an app that asks ("linux": { "video": true }).
+if(NOT SCREENKIT_LINUX_MEDIA)
+  message(STATUS "media stack: off (SCREENKIT_LINUX_MEDIA=OFF): <video> reports no player")
+  return()
+endif()
+
 # ---- the media stack: libvlc, Wayland, libdrm, GBM ------------------------------
 #
 # The <video> player on Linux (core/src/media/MediaPlayerLinux.cpp) is the
