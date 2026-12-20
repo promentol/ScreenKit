@@ -182,6 +182,52 @@
   // -------------------------------------------------------------------------
 
   var NONE = 0, CAPTURING_PHASE = 1, AT_TARGET = 2, BUBBLING_PHASE = 3;
+  // The rest of the Console API over the native log/warn/error
+  // (core/src/bindings/Console.cpp installs those). A bundle calling one of
+  // these -- @pixi/sound asserts on every add() -- would otherwise throw.
+  (function () {
+    var c = global.console;
+    if (!c) return;
+    var counts = Object.create(null), timers = Object.create(null), depth = 0;
+    function indent(args) {
+      var list = Array.prototype.slice.call(args);
+      if (depth > 0) list.unshift(new Array(depth + 1).join('  ').slice(1));
+      return list;
+    }
+    function add(name, fn) { if (typeof c[name] !== 'function') c[name] = fn; }
+    add('assert', function (condition) {
+      if (condition) return;
+      var rest = Array.prototype.slice.call(arguments, 1);
+      c.error.apply(c, ['Assertion failed' + (rest.length ? ':' : '')].concat(rest));
+    });
+    add('count', function (label) {
+      label = label === undefined ? 'default' : String(label);
+      counts[label] = (counts[label] || 0) + 1;
+      c.log(label + ': ' + counts[label]);
+    });
+    add('countReset', function (label) { delete counts[label === undefined ? 'default' : String(label)]; });
+    add('time', function (label) { timers[label === undefined ? 'default' : String(label)] = global.performance.now(); });
+    function elapsed(label) {
+      label = label === undefined ? 'default' : String(label);
+      return timers[label] === undefined ? null : label + ': ' + (global.performance.now() - timers[label]).toFixed(3) + ' ms';
+    }
+    add('timeLog', function (label) {
+      var line = elapsed(label);
+      if (line !== null) c.log.apply(c, [line].concat(Array.prototype.slice.call(arguments, 1)));
+    });
+    add('timeEnd', function (label) {
+      var line = elapsed(label);
+      if (line !== null) c.log(line);
+      delete timers[label === undefined ? 'default' : String(label)];
+    });
+    add('group', function () { if (arguments.length) c.log.apply(c, indent(arguments)); depth++; });
+    add('groupCollapsed', function () { if (arguments.length) c.log.apply(c, indent(arguments)); depth++; });
+    add('groupEnd', function () { if (depth > 0) depth--; });
+    add('table', function (data) { c.log(data); });
+    add('dirxml', function () { c.log.apply(c, arguments); });
+    add('clear', function () {});
+  })();
+
   var listenerTable = new WeakMap();
 
   function domError(message, name) {
@@ -7157,7 +7203,9 @@
     }
     if (isNetworkUrl(url)) return { url: url };
     if (/^screenkit:/i.test(url)) {
-      var path = url.replace(/^screenkit:\/*/i, '/').split(/[?#]/)[0];
+      // Relative to the package root, as readFile takes it: a leading '/' would
+      // be read natively as a path on the filesystem.
+      var path = url.replace(/^screenkit:\/*/i, '').split(/[?#]/)[0];
       return { url: url, asset: decodeURI(path) };
     }
     return { url: url, unsupported: url.split(':')[0] + ': URLs do not play in this runtime -- there is no ' +
