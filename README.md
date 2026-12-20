@@ -49,8 +49,8 @@ macOS today, with Linux and Windows to follow (see below).
 
 ## Supported platforms
 
-ScreenKit is pre-1.0. ✅ means a target is built and tested in this repo. 🚧 means work is underway.
-📋 means it is planned. Check
+ScreenKit is pre-1.0. ✅ means a target is built and tested in this repo. 🚧 means it runs but is not
+fully verified. 📋 means it is planned and in the works. 🔍 means it is under consideration. Check
 [`deferred-work.md`](_bmad-output/implementation-artifacts/deferred-work.md) before you rely on a
 target you have not tried yourself.
 
@@ -71,10 +71,15 @@ Miyoo-class handhelds.
 | Platform | Status | Notes |
 |---|---|---|
 | **[Batocera](https://batocera.org)** | ✅ | Raspberry Pi; Wayland (sway), libvlc (`tools/batocera/pi.sh`) |
-| **[PortMaster](https://portmaster.games)** | 📋 | Ship a ScreenKit game as a port to every handheld OS PortMaster supports |
-| **[ROCKNIX](https://rocknix.org)**, **[Knulli](https://knulli.org)**, **muOS**, **ArkOS** | 📋 | Handheld firmwares, mostly reached through PortMaster |
-| **[Recalbox](https://www.recalbox.com)**, **[RetroPie](https://retropie.org.uk)**, **[Lakka](https://www.lakka.tv)** | 📋 | Same Linux host as Batocera |
-| **SteamOS** (Steam Deck) | 📋 | Follows from the Linux desktop host |
+| **[PortMaster](https://portmaster.games)** | 📋 | Ship a ScreenKit game as a port, installed from PortMaster on each OS marked "Through PortMaster" |
+| **[ROCKNIX](https://rocknix.org)** | 📋 | Through PortMaster |
+| **[Knulli](https://knulli.org)** | 📋 | Through PortMaster |
+| **[muOS](https://muos.dev)** | 📋 | Through PortMaster |
+| **[ArkOS](https://github.com/christianhaitian/arkos)** | 📋 | Through PortMaster |
+| **[AmberELEC](https://amberelec.org)** | 📋 | Through PortMaster |
+| **UnofficialOS** | 📋 | Through PortMaster |
+| **[Recalbox](https://www.recalbox.com)**, **[RetroPie](https://retropie.org.uk)**, **[Lakka](https://www.lakka.tv)** | 🔍 | No PortMaster; would need a port of their own |
+| **SteamOS** (Steam Deck) | 🔍 | No PortMaster; would follow from the Linux desktop host |
 
 ### Game consoles
 
