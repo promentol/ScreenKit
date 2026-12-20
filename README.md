@@ -4,7 +4,7 @@
 
 ScreenKit runs an ordinary web build on hardware that has no browser worth shipping on. Build with
 Vite and a WebGL engine you already use. ScreenKit runs the result natively, with no WebView.
-**Hermes** (ahead of time) or **SpiderMonkey** (just in time) runs the JavaScript. **WebGL** runs on
+**Hermes** (bytecode ahead of time, interpreted) or **SpiderMonkey** (bytecode ahead of time, then JIT) runs the JavaScript. **WebGL** runs on
 the GPU through SDL3, with ANGLE on Apple. **The platform's own player** handles video.
 
 ```sh
@@ -43,20 +43,21 @@ HTML5 games on the big screen and on the desktop, played with a gamepad, remote 
 
 Games get WebGL and WebGL2, a software Canvas2D subset for text and sprites, SDL3 input and audio,
 and `localStorage` for saves. The same package that runs on a TV also runs as a desktop game on
-macOS today, with Linux and Windows to follow (see below).
+macOS today, with Linux and Windows under construction (see below).
 
 ---
 
-## Two JavaScript engines: ahead of time or just in time
+## Two JavaScript engines: interpreted or JIT
 
 Your JavaScript is never parsed on the device. `screenkit build` compiles it into bytecode on your
-machine, so the device loads that bytecode and starts running it straight away. Which engine runs
-it depends on what the platform allows.
+machine, so the device loads that bytecode and starts running it straight away. What differs is what
+happens after that: Hermes stays an interpreter, while SpiderMonkey compiles hot code to machine
+code as it runs. Neither engine compiles your JavaScript to native code ahead of time.
 
-| | **Hermes** (ahead of time) | **SpiderMonkey** (just in time) |
+| | **Hermes**: bytecode ahead of time, interpreted | **SpiderMonkey**: bytecode ahead of time, then JIT |
 |---|---|---|
 | Compiled at build time | Hermes bytecode (`app.hbc`) | a SpiderMonkey stencil (`app.stencil`) |
-| On the device | a fast bytecode interpreter, low memory | the bytecode starts, and Firefox's JIT compiles the hot code to machine code |
+| On the device | a fast bytecode interpreter; no machine code is generated, low memory | the bytecode starts in an interpreter; hot code moves up to the Baseline JIT, then to the optimizing WarpMonkey JIT |
 | Best for | **platforms that forbid JIT**: Apple TV and the game consoles; also low-memory sticks | **platforms that allow JIT**: Linux gaming OSes and the desktop, where game logic is CPU-heavy |
 | Available on | every target (the default) | Linux today (`SCREENKIT_ENGINE=spidermonkey`); other JIT-capable platforms to follow |
 
@@ -81,8 +82,8 @@ Frame-rate comparisons are still to be re-measured, because the Pi was throttled
 
 ## Supported platforms
 
-ScreenKit is pre-1.0. ✅ means a target is built and tested in this repo. 🚧 means it runs but is not
-fully verified. 📋 means it is planned and in the works. 🔍 means it is under consideration. Check
+ScreenKit is pre-1.0. ✅ means a target is built and tested in this repo. 🚧 means it is under construction or
+not yet fully verified. 📋 means it is planned and in the works. 🔍 means it is under consideration. Check
 [`deferred-work.md`](_bmad-output/implementation-artifacts/deferred-work.md) before you rely on a
 target you have not tried yourself.
 
@@ -93,7 +94,8 @@ target you have not tried yourself.
 | **Apple TV** (tvOS) | ✅ | Primary target. Metal through ANGLE; simulator verified, device needs signing |
 | **Android TV / Google TV** | ✅ | Chromecast with Google TV and other sticks; ARMv7 and ARM64 |
 | **Amazon Fire TV** | 🚧 | The Android host; cold start on a real Fire TV not yet measured |
-| Samsung Tizen, LG webOS, VIDAA | 📋 | |
+
+Samsung Tizen, LG webOS and VIDAA aren't planned: they already run HTML5 apps out of the box.
 
 ### Linux-based gaming OSes
 
@@ -125,7 +127,28 @@ consoles, [contact us privately](https://github.com/promentol).
 |---|---|---|
 | **macOS** | ✅ | Windowed host; also the fastest dev loop (`screenkit run macos`) |
 | **Linux** | 🚧 | The Batocera host on desktop distributions |
-| **Windows** | 📋 | SDL3 + ANGLE (Direct3D 11) |
+| **Windows** | 🚧 | Under construction: SDL3 + ANGLE (Direct3D 11) |
+
+### Compared with Electron on Linux
+
+Electron is the usual way to ship a JavaScript game to a Linux desktop. It bundles all of
+Chromium, so every app runs a browser: a main process, a renderer, a GPU process and helpers.
+ScreenKit runs one process with no browser in it.
+
+| | **Electron** | **ScreenKit** |
+|---|---|---|
+| What runs | Chromium + Node.js, several processes | one native process: SDL3, a JS engine, GL |
+| Rendering | full HTML/CSS layout engine | WebGL and Canvas2D only, no layout engine |
+| JavaScript | V8, parsed from source at start-up | bytecode built ahead of time, Hermes or SpiderMonkey |
+| Memory, a minimal app | about 100 to 300 MB reported; around 500 MB in Tauri's old Linux benchmark | **55 MB** RSS (Hermes) or **81 to 85 MB** (SpiderMonkey) for a whole Phaser app on a Raspberry Pi |
+| Download | about 115 MB for "Hello World" | the host plus your `.skpkg` |
+| Runs on a 1 GB handheld | not practical | yes: Batocera on a Pi today, PortMaster handhelds planned |
+
+**Caution:** the Electron figures are published reports gathered from the web, not our own
+measurements. The ScreenKit figures come from
+[`EMBEDDED_LINUX_EXPERIMENTS.md`](EMBEDDED_LINUX_EXPERIMENTS.md). Nobody has run the two side by
+side on the same machine yet. The trade is deliberate: Electron runs any web page, while ScreenKit
+runs canvas and WebGL apps only, and uses a fraction of the memory.
 
 ---
 
