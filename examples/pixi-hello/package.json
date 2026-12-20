@@ -14,7 +14,8 @@
     "screenkit:run": "screenkit run macos"
   },
   "dependencies": {
-    "pixi.js": "^8.20.1"
+    "pixi.js": "^8.20.1",
+    "@pixi/sound": "^6.2.0"
   },
   "devDependencies": {
     "@screenkit/cli": "*",

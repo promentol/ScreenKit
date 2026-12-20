@@ -43,9 +43,10 @@ ScreenKit runs your game's build as it is, played with a gamepad, remote or keyb
 
 | Engine | Status |
 |---|---|
-| [PixiJS](https://pixijs.com) | ✅ runs (`examples/pixi-hello`) |
+| [PixiJS](https://pixijs.com) | ✅ runs, with `@pixi/sound` (`examples/pixi-hello`) |
 | [Phaser](https://phaser.io) | ✅ runs, with Web Audio (`examples/phaser-hello`) |
 | [KAPLAY](https://kaplayjs.com) | ✅ runs, with sound (`examples/kaplay-hello`) |
+| [Howler.js](https://howlerjs.com) (sound library) | ✅ runs, Web Audio and `<audio>` (`examples/howler-hello`) |
 | [three.js](https://threejs.org) | ✅ runs (`examples/threejs-cube`) |
 | [Construct 3](https://www.construct.net) (HTML5 export) | 📋 planned |
 | Any WebGL / WebGL2 engine | should work if it fits the [environment contract](runtime/js/README.md) |
@@ -65,7 +66,7 @@ macOS today, with Linux and Windows under construction (see below).
   - **Storage:** `localStorage`.
   - **Timing:** `requestAnimationFrame`, timers and `performance`.
   - **Data:** `URL`, `TextEncoder`/`TextDecoder`, `Blob`, `crypto.getRandomValues` and `structuredClone`.
-  - **Media:** `<video>`, and Web Audio (buffer sources, gain, stereo panning, `decodeAudioData` for WAV, MP3 and Ogg Vorbis).
+  - **Media:** `<video>` and `<audio>` through the platform's player, and Web Audio: the full node graph (oscillators, filters, delays, compressor, convolver, analyser, panner), sample-accurate automation, `OfflineAudioContext`, `decodeAudioData` for WAV, MP3 and Ogg Vorbis.
 - 🧩 **Add it to the project you have.** `screenkit init` detects Vite, esbuild or webpack and adds a ScreenKit build beside your web build. Your browser build stays untouched.
 - 📦 **One package, every platform.** `screenkit build` produces a single `app.skpkg`, and the same package runs on every target.
 - ⚡ **No native compile, ever.** The runtime is a prebuilt native shell, like Capacitor's. No Xcode project, Gradle file or C++ to maintain.

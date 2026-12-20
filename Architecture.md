@@ -51,7 +51,7 @@ runtime/core/src/
 ├── gl/           context management + GLES entry points (generated from .def tables)
 ├── compositor/   layer tree → swapchain · EGL fences
 ├── media/        player interface + Apple / Android / Linux backends
-├── audio/        Web Audio's mixer and decoders over one SDL3 playback stream
+├── audio/        Web Audio's graph renderer and decoders over one SDL3 playback stream
 ├── io/           fetch · WebSocket · TLS · file · stb_image decode   (today: net/ + bindings/HostIO)
 └── bundle/       .skpkg loader · manifest · update store
 ```
@@ -272,18 +272,25 @@ VLC into the picture.
 
 ---
 
-### 4.1 Sound: Web Audio over one native mixer
+### 4.1 Sound: Web Audio over a native audio graph
 
-Games make sound through Web Audio, not `<audio>`, so that is what ScreenKit provides
-(`runtime/js/README.md`, "Audio"). It follows the same split as everything else:
-- **JavaScript holds the object model:** `AudioContext`, the nodes and `AudioParam`.
+Games make sound through Web Audio, so ScreenKit implements it (`runtime/js/README.md`, "Audio"),
+with the same split as everything else:
+- **JavaScript holds the object model:** `AudioContext`, the node interfaces and `AudioParam`, with
+  their validation.
 - **Native holds the rest** (`core/src/audio/`): one SDL3 playback stream (float32 stereo at
-  48 kHz), a mixer, and the WAV, MP3 and Ogg Vorbis decoders. The decoders are dr_wav, dr_mp3 and
-  stb_vorbis, single files pinned by sha256 like cpp-httplib.
+  48 kHz), the decoders, and **the graph itself**.
 
-The mixer mixes voices, not a graph. The shim folds each source's paths to the destination into a
-2×2 gain matrix and sends that native, so the audio thread does nothing per node and never touches
-JSI.
+The graph renders in 128-frame quanta pulled from the destination, each node once per quantum, by
+the spec's processing model. That covers every node but the script-run ones, AudioParam automation
+per sample, modulation, delay-closed cycles and `OfflineAudioContext`.
+
+JS sends commands that the graph applies at its next quantum boundary. The audio thread never
+touches JSI and never waits on the JS thread.
+
+The decoders are dr_wav, dr_mp3 and stb_vorbis, single files pinned by sha256 like cpp-httplib.
+
+`<audio>` plays through the platform player `<video>` uses.
 
 A `Paused` runtime is silent and its clock stands still (§5.1). The same pause also sets
 `document.visibilityState` to `hidden`.

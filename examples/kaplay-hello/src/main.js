@@ -16,6 +16,9 @@ k.loadBean()
 // A short rising chirp (public/star.wav, made by scripts/make-star-sound.mjs),
 // decoded by decodeAudioData and played through Web Audio.
 k.loadSound('star', '/star.wav')
+// Background music (tools/sounds/make-sounds.mjs) through KAPLAY's loadMusic,
+// which streams it with an <audio> element.
+k.loadMusic('music', '/music.wav')
 
 const SPEED = 600
 
@@ -63,3 +66,8 @@ player.onCollide('star', (star) => {
 })
 
 for (let i = 0; i < 3; i++) spawnStar()
+
+k.onLoad(() => {
+  const music = k.play('music', { loop: true, volume: 0.5 })
+  console.log(`[sound] kaplay: music playing (paused=${music.paused})`)
+})

@@ -4,7 +4,8 @@ An ordinary [KAPLAY](https://kaplayjs.com) game, built with Vite and run on Scre
 plain KAPLAY:
 - a bean you move with the arrow keys, a gamepad's d-pad or its left stick;
 - stars to collect, each playing a short chirp through Web Audio, pitched up as the score grows;
-- a score counter.
+- a score counter;
+- background music through `loadMusic`. KAPLAY plays it with an `<audio>` element routed into Web Audio by `createMediaElementSource`.
 
 ```sh
 npm install

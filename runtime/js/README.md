@@ -394,7 +394,7 @@ evidence is Phaser's gamepad plugin (`device/Input.js` enables it on `navigator.
 | Fonts | `FontFace`, `document.fonts` | JS |
 | Paths | `Path2D` | JS, records commands |
 | Timers | `setTimeout` & co, `requestAnimationFrame`, `queueMicrotask` | native, since M3 |
-| Audio | `AudioContext`, `BaseAudioContext`, `AudioBuffer`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `StereoPannerNode`, `AudioScheduledSourceNode`, `AudioBufferSourceNode`, `MediaElementAudioSourceNode` (inert), `AudioParam` | JS over `__screenkit.audio` (a native mixer and decoders; see "Audio") |
+| Audio | `AudioContext`, `OfflineAudioContext`, `AudioBuffer`, `AudioParam`, `PeriodicWave`, `AudioListener`, every node but the worklet and script ones; `Audio` / `<audio>` playback | JS over `__screenkit.audio` (a native audio graph and decoders) and `__screenkit.media` (see "Audio") |
 | Page Visibility | `document.visibilityState`, `document.hidden`, `visibilitychange` | JS, from the lifecycle (`pause`/`resume`) |
 | Video | `HTMLMediaElement`, `HTMLVideoElement`, `HTMLAudioElement` (plays nothing), `MediaError`, `TimeRanges`, `TextTrack`, `TextTrackList`, `TextTrackCue`, `VTTCue`, `TrackEvent`, `VideoPlaybackQuality` | JS over `__screenkit.media` (the platform's player; see "Video") |
 | Instances | `HTMLIFrameElement`, `window.postMessage`, `MessageEvent` with `source`, `structuredClone`, `window.parent`/`top`/`frames`/`length`, `element.focus()`, `window` `pause`/`resume` | JS over `__screenkit.instances` (a second runtime; see "Instances") |
@@ -776,8 +776,7 @@ change of its own `paused`. Shutdown stops every player synchronously: nothing i
 it returns (`media-runtime-pause`, `media-shutdown`, and `leaks-media-shutdown` under leaks(1)).
 
 **Deliberately absent:** MediaSource Extensions and `srcObject` (a warning, once), EME
-(`requestMediaKeySystemAccess`, `MediaKeys` -- DRM is configured through the Shaka layer), `<audio>`
-playback (sound goes through Web Audio, "Audio" below), picture-in-picture, `captureStream`, and native caption rendering (VLC's on
+(`requestMediaKeySystemAccess`, `MediaKeys` -- DRM is configured through the Shaka layer), picture-in-picture, `captureStream`, and native caption rendering (VLC's on
 Linux is the one exception). `gl.texImage2D(..., video)` is not yet supported (`deferred-work.md`).
 `dom-identity-and-absence` asserts the absences.
 
@@ -789,61 +788,66 @@ and through the Shaka API, on macOS, Android and the Pi. No row reaches the publ
 
 ## Audio
 
-Web Audio, as far as HTML5 game engines use it: KAPLAY, Phaser's `WebAudioSoundManager` and
-`@pixi/sound` all run on it. The object model is JavaScript (`dom-shim.js`, "Audio"); the device,
-the decoders and the mixer are native (`core/src/audio/`, `bindings/Audio.h`).
+Web Audio as browsers implement it, apart from script-run audio. The object model and its validation
+are JavaScript (`dom-shim.js`, "Audio"). The graph is native (`core/src/audio/`): it renders in
+128-frame quanta pulled from the destination, each node once per quantum, by the spec's processing
+model. JS sends commands the graph applies at its next quantum boundary, so rendering never waits on
+the JS thread.
 
-- **What exists:**
-  - `AudioContext`: `state`, `sampleRate` (48000), `currentTime`, `destination`, `resume`,
-    `suspend`, `close` and `onstatechange`.
-  - `decodeAudioData`, in both the promise and the callback form.
-  - `AudioBuffer`, including `new AudioBuffer({...})` and `getChannelData`.
-  - `AudioBufferSourceNode`: `start(when, offset, duration)`, `stop(when)`, `loop`, `loopStart`,
-    `loopEnd`, `playbackRate`, `detune` and `ended`.
-  - `GainNode`, `StereoPannerNode`, and `AudioParam` with `setValueAtTime`, the linear and
-    exponential ramps, `setTargetAtTime`, `setValueCurveAtTime`, `cancelScheduledValues` and
-    `cancelAndHoldAtTime`.
-- **Formats:** `decodeAudioData` reads WAV, MP3 and Ogg Vorbis, with the same vendored decoders on
-  every platform: dr_wav, dr_mp3 and stb_vorbis, pinned by `tools/vendor/audio-decoders.sh`. The
-  format comes from the first bytes, not from a name. Anything else, Opus included, rejects with an
-  `EncodingError`. A decoded buffer's `getChannelData()` is the native sample memory itself, not a
-  copy.
-- **How it mixes:** native mixes voices, not a graph. Each started source is one voice. The shim
-  folds every path from it to `destination`, multiplying the gains and applying the equal-power
-  pans, into a 2×2 matrix from the buffer's two channels to the two outputs. It refolds when the
-  graph or a parameter changes.
-- **A context starts `running`.** A TV has no user gesture to wait for.
-- **With no audio device,** a context runs silently on `performance.now()`'s clock, and its
-  sources still end on time. A game never waits on sound.
-- **Lifecycle:** a `Paused` runtime (Architecture.md §5.1) is silent and its contexts' clocks stand
-  still. On resume they continue where they were, so a source does not end inside a pause.
-  `document.visibilityState` is `hidden` while an instance is paused, and `visibilitychange` fires
-  on each change. KAPLAY's loop skips every frame unless the page is `visible`.
+| | |
+|---|---|
+| Contexts | `AudioContext` (48 kHz, starts `running`: a TV has no gesture to wait for), `OfflineAudioContext` with `startRendering`, `suspend(t)`/`resume`, `oncomplete` |
+| Sources | `AudioBufferSourceNode`, `OscillatorNode` (sine, square, sawtooth, triangle, `PeriodicWave`; band-limited), `ConstantSourceNode`, `MediaElementAudioSourceNode` |
+| Processing | `GainNode`, `StereoPannerNode`, `BiquadFilterNode` (all eight types), `IIRFilterNode`, `DelayNode` (closes feedback cycles), `DynamicsCompressorNode`, `WaveShaperNode` (with 2x/4x oversampling), `ConvolverNode` (partitioned FFT, normalized), `ChannelSplitterNode`, `ChannelMergerNode`, `PannerNode` and `AudioListener` |
+| Analysis | `AnalyserNode`: time-domain and frequency data, Blackman window, smoothing |
+| Params | `AudioParam`: every automation method, a-rate per sample and k-rate per quantum, and audio-rate modulation from connected nodes |
+| Data | `AudioBuffer`, and `decodeAudioData` (promise and callbacks) for WAV, MP3 and Ogg Vorbis |
+
+- **Channels:** buses carry up to 32 channels. `channelCount`, `channelCountMode` and
+  `channelInterpretation` up- and down-mix by the spec's speaker rules.
+- **Cycles:** a cycle with no `DelayNode` in it is muted, as the spec says. A delay inside a cycle
+  is at least one quantum.
+- **Decoding:** the formats are decoded by the same vendored decoders on every platform: dr_wav,
+  dr_mp3 and stb_vorbis, pinned by `tools/vendor/audio-decoders.sh`. The format comes from the
+  first bytes. Anything else, Opus included, rejects with `EncodingError`. A decoded buffer's
+  `getChannelData()` is the native sample memory itself.
+- **No audio device:** an `AudioContext` still runs, silently, on `performance.now()`'s clock, and
+  its sources still end on time.
+- **Lifecycle:** a `Paused` runtime (Architecture.md §5.1) is silent, and its contexts' clocks stand
+  still. `document.visibilityState` is `hidden` while an instance is paused, and
+  `visibilitychange` fires on each change.
+
+**`<audio>`** and `new Audio(src)` play through the same platform player `<video>` uses: AVPlayer,
+ExoPlayer or libvlc. That gives all of `HTMLMediaElement` (play, pause, seek, loop, volume, rate and
+every event) and whatever audio formats the player plays, MP3, AAC and WAV among them, with Ogg off
+Apple. An element captured by `createMediaElementSource` keeps its player for time and events, but
+muted. The graph plays the element's file, decoded by the runtime, so routing covers WAV, MP3 and
+Ogg Vorbis.
 
 **Where it differs from a browser:**
-- Automation is evaluated once a frame (about 16 ms), not per sample.
-- Connecting a node to an `AudioParam` (audio-rate modulation) is accepted and has no effect.
-- `channelCount` and `channelCountMode` are fixed: stereo, `max`.
-- A buffer the page writes to after its first `start()` is uploaded again at its next `start()`;
-  a source already playing keeps the samples it started with.
+- HRTF panning renders as equal-power.
+- `PannerNode` computes its position once per quantum.
+- `DynamicsCompressorNode` has no look-ahead.
+- `WaveShaperNode`'s oversampling is linear.
 
-**Deliberately absent:**
-- `OscillatorNode`, `BiquadFilterNode`, `AnalyserNode`, `ConvolverNode`, `DelayNode`,
-  `DynamicsCompressorNode` and `WaveShaperNode`;
-- `ScriptProcessorNode`, `AudioWorklet` and `OfflineAudioContext`;
-- `webkitAudioContext`.
+**Deliberately absent:** `AudioWorklet`, `AudioWorkletNode` and `ScriptProcessorNode`, because
+script-run audio needs a JavaScript runtime on the audio thread. Also absent: the `MediaStream`
+nodes and `webkitAudioContext`. They are `undefined`, so an engine that feature-detects falls back
+(`audio-context`).
 
-Their factory methods do not exist, so an engine that feature-detects falls back instead of
-breaking (`dom-identity-and-absence`, `audio-context`).
-
-**Proven by** the `audio-*` rows, each on SDL's `disk` driver, so the suite is silent and the mix
-can be read back:
-- `audio-context`: names, states and the clock.
-- `audio-decode`: WAV, MP3 and Ogg fixtures, and the `EncodingError`.
-- `audio-mix`: 0.5 through gain 0.5 and a pan hard left is 0.25 on the left and nothing on the
-  right, and an unconnected source is silent.
-- `audio-ended`: natural end, `stop()`, and loops.
+**Proven by** the `audio-*` rows on SDL's `disk` driver, so the suite is silent and the output can
+be read back:
+- `audio-graph-nodes`: every node, rendered offline and checked against the spec's math.
+- `audio-param-automation`: every automation curve, sample-accurate, and modulation.
+- `audio-cycle`: feedback through a delay, and a muted cycle.
+- `audio-analyser`.
+- `audio-mix`.
+- `audio-ended`.
+- `audio-element`: `<audio>` playback, and an element routed into the graph, heard in the output.
 - `audio-runtime-pause` and `audio-shutdown`.
+
+End to end, `tools/audio-examples.sh` runs Phaser, `@pixi/sound`, Howler.js (both paths) and KAPLAY
+(sounds and music) and checks that each one's output is not silent.
 
 ## Instances: `<iframe>`
 
