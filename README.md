@@ -130,13 +130,13 @@ Neither engine compiles your JavaScript to native machine code ahead of time.
 
 ```mermaid
 flowchart TD
-    A[Does the platform allow JIT?] -->|No| H1["<b>Hermes</b><br/>Apple TV · PlayStation · Nintendo Switch"]
+    A[Does the platform allow JIT?] -->|No| H1["<b>Hermes</b><br/>Apple TV · PlayStation · Xbox · Nintendo Switch"]
     A -->|Yes| B{Is it an app or a game?}
     B -->|App: TV UI, streaming, launcher| H2["<b>Hermes</b><br/>fast start, low memory"]
     B -->|Game: CPU-heavy logic| S["<b>SpiderMonkey</b><br/>hybrid: stencil built ahead of time,<br/>then JIT on the device"]
 ```
 
-- **No JIT allowed:** use **Hermes**. Apple TV, PlayStation and Nintendo Switch forbid generating
+- **No JIT allowed:** use **Hermes**. Apple TV, PlayStation, Xbox and Nintendo Switch forbid generating
   executable code at run time, so an interpreter is the only option.
 - **JIT allowed, and it's an app:** use **Hermes**. A TV UI spends most of its time waiting for the
   remote, not computing. What matters there is a quick start and low memory, and those are
@@ -148,7 +148,7 @@ flowchart TD
 |---|---|---|
 | Compiled at build time | Hermes bytecode (`app.hbc`) | a SpiderMonkey stencil (`app.stencil`) |
 | On the device | a fast bytecode interpreter; no machine code is generated, low memory | the bytecode starts in an interpreter; hot code moves up to the Baseline JIT, then to the optimizing WarpMonkey JIT |
-| Best for | **apps**, and any platform that forbids JIT: Apple TV, PlayStation, Nintendo Switch | **games** on platforms that allow JIT: Linux gaming OSes and the desktop |
+| Best for | **apps**, and any platform that forbids JIT: Apple TV, PlayStation, Xbox, Nintendo Switch | **games** on platforms that allow JIT: Linux gaming OSes and the desktop |
 | Available on | every target (the default) | Linux today (`SCREENKIT_ENGINE=spidermonkey`); other JIT-capable platforms to follow |
 
 Your app doesn't change between engines. Both sit behind the same JSI interface, so the DOM shim, WebGL,
