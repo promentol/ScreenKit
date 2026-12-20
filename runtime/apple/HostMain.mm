@@ -39,7 +39,7 @@
 #import <AppKit/AppKit.h>
 #endif
 
-#if TARGET_OS_TV
+#if TARGET_OS_IPHONE  // tvOS and iOS: the UIKit app
 #import <UIKit/UIKit.h>
 
 #include "RemotePresses.h"
@@ -104,7 +104,7 @@ class MetalDrawable {
   SDL_MetalView view_ = nullptr;
 };
 
-#if TARGET_OS_TV
+#if TARGET_OS_IPHONE  // tvOS and iOS: the UIKit app
 /// On tvOS there is no argv worth reading, so what runs travels inside the app.
 std::string bundledLaunchPath() {
   // app.skpkg is a real application, embedded with SCREENKIT_APP_PKG; it wins
@@ -123,7 +123,7 @@ std::string bundledLaunchPath() {
 
 }  // namespace
 
-#if TARGET_OS_TV
+#if TARGET_OS_IPHONE  // tvOS and iOS: the UIKit app
 
 // SDL owns the app lifecycle here. That is not a stylistic choice: SDL's event
 // subsystem refuses to initialise on UIKit unless SDL set the app up itself
@@ -385,9 +385,54 @@ void scheduleWindowCapture(std::shared_ptr<SDL_Window*> window) {
 
 }  // namespace
 
+namespace {
+
+/// runWindowed over a Metal-backed SDL window.
+int runInWindow(const std::string& launch, WindowOptions& options) {
+  options.domShimPath = domShimPath();
+  auto drawable = std::make_shared<MetalDrawable>();
+  auto window = std::make_shared<SDL_Window*>(nullptr);
+  scheduleWindowCapture(window);
+  WindowPlatform platform;
+  platform.attach = [drawable, window](SDL_Window* sdlWindow, std::string& error) {
+    *window = sdlWindow;
+    return drawable->attach(sdlWindow, error);
+  };
+  platform.detach = [drawable, window] {
+    *window = nullptr;
+    drawable->detach();
+  };
+  platform.videoView = [drawable] { return drawable->view(); };
+  return runWindowed(launch, options, platform);
+}
+
+/// A Mac app built by `screenkit build macos` (SCREENKIT_MACOS_APP) carries its
+/// package in Contents/Resources/app.skpkg. Opened from the Finder or `open`,
+/// it gets no arguments (or, from an old Finder, a -psn_ process serial
+/// number): then it runs that package in a window named for the app, or
+/// fullscreen if its Info.plist says ScreenKitFullscreen.
+int runEmbeddedApp(int argc, char* argv[]) {
+  if (!(argc == 1 || (argc == 2 && std::strncmp(argv[1], "-psn_", 5) == 0))) return -1;
+  NSString* package = [[NSBundle mainBundle] pathForResource:@"app" ofType:@"skpkg"];
+  if (package == nil) return -1;
+  NSDictionary* info = [[NSBundle mainBundle] infoDictionary];
+  NSString* name = info[@"CFBundleDisplayName"] ?: info[@"CFBundleName"] ?: @"ScreenKit";
+  static std::string title;
+  title = name.UTF8String;
+  WindowOptions options;
+  options.title = title.c_str();
+  options.fullscreen = [info[@"ScreenKitFullscreen"] boolValue];
+  return runInWindow(std::string(package.UTF8String), options);
+}
+
+}  // namespace
+
 int main(int argc, char* argv[]) {
   @autoreleasepool {
     screenkit::installPlatformLogSink();
+
+    const int embedded = runEmbeddedApp(argc, argv);
+    if (embedded >= 0) return embedded;
 
     if (argc == 2 && std::strcmp(argv[1], "--bytecode-version") == 0) {
       std::printf("%u\n", screenkit::Runtime::hermesBytecodeVersion());
@@ -470,21 +515,7 @@ int main(int argc, char* argv[]) {
         std::fputs(usage, stderr);
         return kUsage;
       }
-      options.domShimPath = domShimPath();
-      auto drawable = std::make_shared<MetalDrawable>();
-      auto window = std::make_shared<SDL_Window*>(nullptr);
-      scheduleWindowCapture(window);
-      WindowPlatform platform;
-      platform.attach = [drawable, window](SDL_Window* sdlWindow, std::string& error) {
-        *window = sdlWindow;
-        return drawable->attach(sdlWindow, error);
-      };
-      platform.detach = [drawable, window] {
-        *window = nullptr;
-        drawable->detach();
-      };
-      platform.videoView = [drawable] { return drawable->view(); };
-      return runWindowed(launch, options, platform);
+      return runInWindow(launch, options);
     }
     if (argc != 2) {
       std::fputs(usage, stderr);

@@ -1,3 +1,8 @@
 # ScreenKit build output
 app.skpkg.js
 dist-android/
+dist-macos/
+dist-tvos/
+dist-ios/
+dist-linux/
+dist-windows/

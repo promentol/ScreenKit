@@ -777,3 +777,25 @@
 - source_spec: Web Audio (`runtime/js/README.md`, "Audio"; `core/src/audio/`)
   summary: Script-run audio -- AudioWorklet, AudioWorkletNode, ScriptProcessorNode -- needs a JavaScript runtime on (or feeding) the audio thread; MediaStream source/destination nodes need capture, which a TV does not have. HRTF panning renders as equal-power (no HRIR set ships); PannerNode positions are per quantum; DynamicsCompressorNode has no look-ahead; WaveShaperNode oversamples linearly. A MediaElementAudioSourceNode decodes its element's file with the runtime's decoders, so routing an element covers WAV, MP3 and Ogg Vorbis only (unrouted, <audio> plays anything its platform player does).
   evidence: Shipped 2026-12-20: the native graph renderer (every other node, sample-accurate automation, modulation, OfflineAudioContext) and <audio> through the platform players, proven by the audio-* rows and tools/audio-examples.sh (Phaser, @pixi/sound, Howler.js both paths, KAPLAY sound and music). Verified on macOS only. Android (AAudio/OpenSL ES through SDL; ExoPlayer for <audio>), tvOS (AVAudioSession category `playback`) and Linux (PipeWire/PulseAudio/ALSA through SDL; libvlc for <audio>) build the same code but have not been run with sound yet.
+
+
+## screenkit build: what is written but not yet run (2026-12-20)
+
+Stage 1 (config, engines, generated icons and splash) is verified: unit tests, and the Android build on
+the Chromecast with Google TV HD (icon, banner and splash). The macOS app was built and run for arm64.
+The rest was written without building, at the user's request, and needs its first runs:
+
+- **macOS universal**: the x86_64 tree and the `lipo` join.
+- **tvOS and iOS**: the asset catalog through `actool` (the brand assets' layout and the App Store
+  imagestack's idiom follow Xcode's output from memory), `UILaunchScreen` on tvOS, the iOS host itself
+  (the UIKit branches now cover iOS; touch input is SDL's), and device signing with a provisioning profile.
+- **Linux**: `tools/linux/build.sh` in Docker for x86_64, arm64 and armhf (SDL3 built from source with
+  X11, Wayland and KMS/DRM), and the assembled folder on a real desktop and handheld.
+- **linux-armhf Hermes**: build it with `tools/prebuilts/recipes/hermes-linux/build.sh linux-armhf` and pin
+  the archive in `tools/prebuilts/manifest.json` (listed as unavailable until then).
+- **SpiderMonkey for Linux x86_64 and armhf**: pin Debian's `libmozjs-128` for amd64 and armhf in
+  `tools/spidermonkey/fetch.sh`, then add them to `SPIDERMONKEY_AVAILABLE` in `packages/cli/src/engines.js`.
+- **Windows host**: does not exist. `runtime/windows/` (SDL3, ANGLE on Direct3D 11, WinHTTP, the file
+  storage backend under `%APPDATA%`), Hermes built from source with MSVC, and a CI job to build it; it
+  should run `app.skpkg` beside its `.exe` when started with no arguments. `screenkit build windows --host`
+  assembles around such a build.

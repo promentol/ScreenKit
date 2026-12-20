@@ -3,6 +3,7 @@
 # (tools/prebuilts/README.md, "Hermes on Linux") -- from the commit manifest.json pins, in Docker.
 #
 #   tools/prebuilts/recipes/hermes-linux/build.sh                 # linux-arm64 and linux-x86_64
+#   tools/prebuilts/recipes/hermes-linux/build.sh linux-armhf     # 32-bit ARM (armv7, hard float), under QEMU
 #   tools/prebuilts/recipes/hermes-linux/build.sh linux-arm64     # one target
 #   HERMES_JIT=2 ... build.sh linux-arm64                         # the same, with Hermes' JIT
 #
@@ -69,7 +70,10 @@ for target in "${targets[@]}"; do
   case "${target}" in
     linux-arm64) platform=linux/arm64 ;;
     linux-x86_64) platform=linux/amd64 ;;
-    *) echo "unknown target ${target} (linux-arm64 | linux-x86_64)" >&2; exit 1 ;;
+    # 32-bit ARM: Raspberry Pi OS 32-bit, older handhelds and boxes. Hermes runs
+    # 32-bit (it is what armeabi-v7a Android uses); it has no JIT there.
+    linux-armhf) platform=linux/arm/v7 ;;
+    *) echo "unknown target ${target} (linux-arm64 | linux-x86_64 | linux-armhf)" >&2; exit 1 ;;
   esac
   image="screenkit-hermes-linux:${target}"
   [ "${jit}" = 0 ] && echo ">>> ${target}: interpreter build" || echo ">>> ${target}: JIT build (HERMESVM_ALLOW_JIT=${jit})"

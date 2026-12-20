@@ -155,6 +155,54 @@ AARs. It needs an Android SDK (`ANDROID_HOME`, or Android Studio's default locat
 and Ninja on `PATH`, and this repository's `runtime/`. After building, it checks that every ABI asked
 for is really in the output.
 
+### screenkit build macos
+
+```sh
+screenkit build macos [--arch arm64,x86_64] [--fullscreen]
+```
+
+A Mac app, `dist-macos/<name>.app`: the package, the prelude and the icon (`AppIcon.icns`, generated) in
+`Contents/Resources`, Hermes and SDL in `Contents/Frameworks`, so it runs on any Mac on macOS 12 or later
+with nothing installed. One build tree per CPU (`runtime/build/app-macos-<arch>`, shared by every app),
+joined with `lipo` into a universal app unless `--arch` names one. Opened from the Finder it runs its
+package in a window named for the app, or fullscreen with `--fullscreen` (`screenkit.macos.fullscreen`).
+It is signed ad hoc: to give it to others, sign it with a Developer ID and notarize it.
+
+### screenkit build tvos, screenkit build ios
+
+```sh
+screenkit build tvos|ios [--device --sign <identity> --profile <app.mobileprovision>]
+```
+
+An `.app` for the simulator in `dist-<platform>/`, or, with `--device`, one signed with your identity and
+provisioning profile plus an `.ipa` for Apple Configurator, Xcode's Devices window or Transporter. The icons
+(on tvOS the layered App Icon at 400x240 and 1280x768, and the top shelf images), the launch screen
+(`UILaunchScreen`: the colour and the splash) are an asset catalog generated from the app's images and
+compiled with `actool`. Always Hermes: Apple allows no JIT. iOS opens in landscape.
+
+### screenkit build linux
+
+```sh
+screenkit build linux [--arch x86_64,arm64,armhf] [--window]
+```
+
+A self-contained folder and a `.tar.gz` per CPU in `dist-linux/`: the host with its own SDL3 and SDL3_ttf
+(built from pinned sources) and engine, the package, a launcher script named for the app id, and a
+`.desktop` file with icons. EGL/GLES, OpenSSL and the media stack (libvlc) come from the system. Each CPU
+is built in Docker (`tools/linux/build.sh`, Debian 12, so glibc 2.36 or newer); a CPU other than the
+build machine's runs under QEMU. SpiderMonkey is the engine where it is built (arm64 today), Hermes
+elsewhere.
+
+### screenkit build windows
+
+```sh
+screenkit build windows --host <dir>
+```
+
+A folder and a `.zip` in `dist-windows/`: the host renamed `<name>.exe`, its DLLs, the package and
+`app.ico`. The runtime has no Windows host yet, so `--host` names a Windows build of `screenkit-host`
+to assemble the app around; without one the command says so and stops.
+
 ## screenkit run
 
 ```sh

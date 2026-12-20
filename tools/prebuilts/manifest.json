@@ -427,7 +427,8 @@
     },
     "unavailable": {
       "windows-x86_64": "No Hermes runtime is published for Windows; only the win64 hermesc host compiler, which the compiler block already covers.",
-      "windows-arm64": "Same as windows-x86_64."
+      "windows-arm64": "Same as windows-x86_64.",
+      "linux-armhf": "Not built yet: run tools/prebuilts/recipes/hermes-linux/build.sh linux-armhf, then pin the archive's sha256 and size here as a target"
     }
   }
 }

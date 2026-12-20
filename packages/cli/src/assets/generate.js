@@ -158,3 +158,92 @@ export function macosIcon(config, file, sources = loadSources(config)) {
   put(file, writeIcns(pngs), written)
   return written
 }
+
+// ---- Apple TV and iOS: an asset catalog, compiled by actool ------------------------
+
+const INFO = { author: 'screenkit', version: 1 }
+const json = (value) => JSON.stringify(value, null, 2) + '\n'
+
+/** The colour as an asset catalog colour set. */
+function colorSet(rgba) {
+  const c = (v) => (v / 255).toFixed(3)
+  return {
+    colors: [{ idiom: 'universal', color: { 'color-space': 'srgb',
+               components: { red: c(rgba[0]), green: c(rgba[1]), blue: c(rgba[2]), alpha: '1.000' } } }],
+    info: INFO,
+  }
+}
+
+/**
+ * An Assets.xcassets for `platform` ('tvos' or 'ios') at `dir`:
+ *   ios   AppIcon (one opaque 1024 icon, as Xcode 14+ takes it)
+ *   tvos  "App Icon & Top Shelf Image": the layered icon (a front layer, the
+ *         icon on transparency, over a back layer of the colour) at 400x240
+ *         (@1x, @2x) and 1280x768 for the App Store, and the top shelf images
+ *   both  LaunchBackground (the colour) and LaunchImage, which Info.plist's
+ *         UILaunchScreen names
+ */
+export function appleAssets(config, platform, dir, sources = loadSources(config)) {
+  const written = []
+  const image = (path, img, opaque) => put(join(dir, path), encodePng(img, { opaque }), written)
+  const contents = (path, value) => put(join(dir, path, 'Contents.json'), json(value), written)
+  contents('', { info: INFO })
+  contents('LaunchBackground.colorset', colorSet(sources.background))
+
+  if (platform === 'ios') {
+    image('AppIcon.appiconset/icon-1024.png', opaqueIcon(sources, 1024), true)
+    contents('AppIcon.appiconset', {
+      images: [{ filename: 'icon-1024.png', idiom: 'universal', platform: 'ios', size: '1024x1024' }], info: INFO,
+    })
+    // Drawn at its point size in the middle of the screen, on the colour.
+    image('LaunchImage.imageset/launch@2x.png', splashImage(sources, 1200, 1200), true)
+    contents('LaunchImage.imageset', {
+      images: [{ idiom: 'universal', scale: '1x' }, { idiom: 'universal', filename: 'launch@2x.png', scale: '2x' },
+               { idiom: 'universal', scale: '3x' }], info: INFO,
+    })
+    return written
+  }
+
+  const brand = 'App Icon & Top Shelf Image.brandassets'
+  const stack = (name, sizes) => {
+    const base = `${brand}/${name}.imagestack`
+    contents(base, { info: INFO, layers: [{ filename: 'Front.imagestacklayer' }, { filename: 'Back.imagestacklayer' }] })
+    for (const layer of ['Front', 'Back']) {
+      contents(`${base}/${layer}.imagestacklayer`, { info: INFO })
+      const images = sizes.map(([w, h, scale]) => {
+        const file = `${layer.toLowerCase()}${scale === '1x' ? '' : '@' + scale}.png`
+        const img = layer === 'Back'
+          ? createImage(w, h, sources.background)
+          : contain(sources.foreground || sources.icon, w, h, { scale: 0.7 })
+        image(`${base}/${layer}.imagestacklayer/Content.imageset/${file}`, img, layer === 'Back')
+        return { idiom: 'tv', filename: file, scale }
+      })
+      contents(`${base}/${layer}.imagestacklayer/Content.imageset`, { images, info: INFO })
+    }
+  }
+  stack('App Icon', [[400, 240, '1x'], [800, 480, '2x']])
+  stack('App Icon - App Store', [[1280, 768, '1x']])
+  const shelf = (name, w, h) => {
+    const set = `${brand}/${name}.imageset`
+    image(`${set}/shelf.png`, splashImage(sources, w, h), true)
+    image(`${set}/shelf@2x.png`, splashImage(sources, w * 2, h * 2), true)
+    contents(set, { images: [{ idiom: 'tv', filename: 'shelf.png', scale: '1x' },
+                             { idiom: 'tv', filename: 'shelf@2x.png', scale: '2x' }], info: INFO })
+  }
+  shelf('Top Shelf Image', 1920, 720)
+  shelf('Top Shelf Image Wide', 2320, 720)
+  contents(brand, {
+    assets: [
+      { filename: 'App Icon - App Store.imagestack', idiom: 'tv', role: 'primary-app-icon', size: '1280x768' },
+      { filename: 'App Icon.imagestack', idiom: 'tv', role: 'primary-app-icon', size: '400x240' },
+      { filename: 'Top Shelf Image Wide.imageset', idiom: 'tv', role: 'top-shelf-image-wide', size: '2320x720' },
+      { filename: 'Top Shelf Image.imageset', idiom: 'tv', role: 'top-shelf-image', size: '1920x720' },
+    ],
+    info: INFO,
+  })
+  image('LaunchImage.imageset/launch.png', splashImage(sources, 1920, 1080), true)
+  contents('LaunchImage.imageset', {
+    images: [{ idiom: 'tv', filename: 'launch.png', scale: '1x' }], info: INFO,
+  })
+  return written
+}
