@@ -25,7 +25,7 @@ all, and to Android TV and Fire TV without a WebView.
 > and Android TV? We'll help you get it there for free, from the first build to the store release.
 > [Get in touch](https://github.com/promentol).
 
-- **UI:** [Lightning 3](https://lightningjs.io) and [Blits](https://lightningjs.io/blits), which are WebGL-native and focus-driven. The DOM shim is measured against their bundles.
+- **UI:** [Lightning 3](https://lightningjs.io), [Blits](https://lightningjs.io/blits) and [Solid TV](https://solidtv.dev), which are WebGL-native and focus-driven. The DOM shim is measured against their bundles (`examples/lightning3-blits`, `examples/solidtv-hello`).
 - **Video:** a real `<video>` element backed by the platform's own player: AVPlayer on Apple TV, Media3 ExoPlayer on Android TV and Fire TV, and libvlc on Linux. It does direct play beneath the canvas, with HDR where the platform has it.
 - **DRM:** FairPlay on Apple; Widevine and ClearKey on Android. `@screenkit/shaka` mirrors Shaka Player's API, so existing Shaka code runs unmodified.
 - **Platform networking:** `fetch`, XHR, WebSocket and EventSource run on NSURLSession or OkHttp, with HTTP/2 and the system trust store.
@@ -44,12 +44,14 @@ ScreenKit runs your game's build as it is, played with a gamepad, remote or keyb
 | Engine | Status |
 |---|---|
 | [PixiJS](https://pixijs.com) | ✅ runs (`examples/pixi-hello`) |
-| [Phaser](https://phaser.io) | ✅ runs (WebGL renderer; the 2D canvas covers what Phaser probes at import) |
+| [Phaser](https://phaser.io) | ✅ runs, with Web Audio (`examples/phaser-hello`) |
+| [KAPLAY](https://kaplayjs.com) | ✅ runs, with sound (`examples/kaplay-hello`) |
+| [three.js](https://threejs.org) | ✅ runs (`examples/threejs-cube`) |
 | [Construct 3](https://www.construct.net) (HTML5 export) | 📋 planned |
 | Any WebGL / WebGL2 engine | should work if it fits the [environment contract](runtime/js/README.md) |
 
 Games get WebGL and WebGL2, a software Canvas2D subset for text and sprites, the Gamepad API,
-and `localStorage` for saves. Audio is in the works. The same package that runs on a TV also runs as a desktop game on
+Web Audio for sound, and `localStorage` for saves. The same package that runs on a TV also runs as a desktop game on
 macOS today, with Linux and Windows under construction (see below).
 
 ---
@@ -63,7 +65,7 @@ macOS today, with Linux and Windows under construction (see below).
   - **Storage:** `localStorage`.
   - **Timing:** `requestAnimationFrame`, timers and `performance`.
   - **Data:** `URL`, `TextEncoder`/`TextDecoder`, `Blob`, `crypto.getRandomValues` and `structuredClone`.
-  - **Media:** `<video>`, with Web Audio in the works.
+  - **Media:** `<video>`, and Web Audio (buffer sources, gain, stereo panning, `decodeAudioData` for WAV, MP3 and Ogg Vorbis).
 - 🧩 **Add it to the project you have.** `screenkit init` detects Vite, esbuild or webpack and adds a ScreenKit build beside your web build. Your browser build stays untouched.
 - 📦 **One package, every platform.** `screenkit build` produces a single `app.skpkg`, and the same package runs on every target.
 - ⚡ **No native compile, ever.** The runtime is a prebuilt native shell, like Capacitor's. No Xcode project, Gradle file or C++ to maintain.
