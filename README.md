@@ -11,6 +11,14 @@ brings it to screens those tools don't reach.
 
 ## ✨ Features
 
+- 🎯 **No HTML, no CSS. Just WebGL and the web APIs.** Your app draws to a `<canvas>`, and there is no layout engine or stylesheet to fight. In exchange you get every pixel of the GPU and a start-up measured in seconds, not a browser boot:
+  - **Graphics:** WebGL, WebGL2 and Canvas2D (text, images, pixels).
+  - **Input:** keyboard and TV remote events, and the Gamepad API with rumble.
+  - **Network:** `fetch`, `XMLHttpRequest`, `WebSocket` and `EventSource`.
+  - **Storage:** `localStorage`.
+  - **Timing:** `requestAnimationFrame`, timers and `performance`.
+  - **Data:** `URL`, `TextEncoder`/`TextDecoder`, `Blob`, `crypto.getRandomValues` and `structuredClone`.
+  - **Media:** `<video>`, with Web Audio in the works.
 - 🧩 **Add it to the project you have.** `screenkit init` detects Vite, esbuild or webpack and adds a ScreenKit build beside your web build. Your browser build stays untouched.
 - 📦 **One package, every platform.** `screenkit build` produces a single `app.skpkg`, and the same package runs on every target.
 - ⚡ **No native compile, ever.** The runtime is a prebuilt native shell, like Capacitor's. No Xcode project, Gradle file or C++ to maintain.
