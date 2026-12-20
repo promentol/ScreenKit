@@ -170,6 +170,8 @@ target_compile_definitions(screenkit-runtime-tests PRIVATE
   SCREENKIT_DOM_SHIM_HBC="${SCREENKIT_DOM_SHIM_HBC}"
   # Where the networking fixture server (tests/net/server.mjs) writes its ports.
   SCREENKIT_NET_FIXTURE_DIR="${SCREENKIT_NET_FIXTURE_DIR}"
+  # The encoded audio the audio-decode row decodes (fixtures/audio/README.md).
+  SCREENKIT_AUDIO_FIXTURE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/fixtures/audio"
   # The ES built-ins the pinned Hermes lacks, as @screenkit/vite-plugin records
   # them for its polyfills. hermes-builtins holds the engine to that list.
   SCREENKIT_HERMES_BUILTINS_JSON="${CMAKE_CURRENT_SOURCE_DIR}/../../packages/vite-plugin/src/hermes-builtins.json")
@@ -355,6 +357,10 @@ set(SCREENKIT_TEST_CASES
 # dev-absent runs in every build: a runtime nobody gave the dev bindings has no
 # `__screenkit.dev`. The rest need runtime/dev.
 list(APPEND SCREENKIT_TEST_CASES dev-absent)
+# Web Audio (bindings/Audio.h): each row on SDL's disk driver, so the suite is
+# silent and audio-mix can read back what was mixed.
+list(APPEND SCREENKIT_TEST_CASES audio-context audio-decode audio-mix audio-ended audio-runtime-pause
+     audio-shutdown)
 if(SCREENKIT_DEV_CLIENT)
   list(APPEND SCREENKIT_TEST_CASES dev-bindings dev-location dev-open-home)
 endif()
@@ -521,6 +527,9 @@ endif()
 add_test(NAME httplib-vendor
          COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/vendor/httplib.sh" --check)
 set_tests_properties(httplib-vendor PROPERTIES TIMEOUT 60 ENVIRONMENT "${SCREENKIT_TEST_ENV}")
+add_test(NAME audio-decoders-vendor
+         COMMAND sh "${CMAKE_CURRENT_SOURCE_DIR}/../../tools/vendor/audio-decoders.sh" --check)
+set_tests_properties(audio-decoders-vendor PROPERTIES TIMEOUT 60)
 
 # Smoke tests of the shipped shell, not just the library.
 if(TARGET screenkit-host)

@@ -162,6 +162,9 @@ endif()
 # ---- core -------------------------------------------------------------------
 add_library(screenkit-core STATIC
   core/src/Log.cpp
+  core/src/audio/AudioDecode.cpp
+  core/src/audio/AudioEngine.cpp
+  core/src/bindings/Audio.cpp
   core/src/bindings/Canvas.cpp
   core/src/bindings/Console.cpp
   core/src/bindings/Gamepads.cpp
@@ -224,6 +227,17 @@ else()
   target_sources(screenkit-core PRIVATE core/src/gfx/GlSurfaceSdl.cpp)
 endif()
 target_compile_options(screenkit-core PRIVATE -Wall -Wextra)
+
+# ---- audio decoders ----------------------------------------------------------
+# decodeAudioData's WAV, MP3 and Ogg Vorbis decoders: dr_wav, dr_mp3 and
+# stb_vorbis, single files pinned by sha256 (tools/vendor/audio-decoders.sh,
+# checked at configure time). Their implementations compile in one translation
+# unit of their own, without -Wall -Wextra: upstream's code, used as pinned.
+include(cmake/AudioDecodersVendored.cmake)
+add_library(screenkit-audio-decoders STATIC core/src/audio/AudioDecoders.cpp)
+target_link_libraries(screenkit-audio-decoders PRIVATE screenkit::audio-decoders-headers)
+set_target_properties(screenkit-audio-decoders PROPERTIES POSITION_INDEPENDENT_CODE ON)
+target_link_libraries(screenkit-core PRIVATE screenkit-audio-decoders)
 set_target_properties(screenkit-core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # ---- the HTTP client -------------------------------------------------------------

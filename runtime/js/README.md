@@ -394,6 +394,8 @@ evidence is Phaser's gamepad plugin (`device/Input.js` enables it on `navigator.
 | Fonts | `FontFace`, `document.fonts` | JS |
 | Paths | `Path2D` | JS, records commands |
 | Timers | `setTimeout` & co, `requestAnimationFrame`, `queueMicrotask` | native, since M3 |
+| Audio | `AudioContext`, `BaseAudioContext`, `AudioBuffer`, `AudioNode`, `AudioDestinationNode`, `GainNode`, `StereoPannerNode`, `AudioScheduledSourceNode`, `AudioBufferSourceNode`, `MediaElementAudioSourceNode` (inert), `AudioParam` | JS over `__screenkit.audio` (a native mixer and decoders; see "Audio") |
+| Page Visibility | `document.visibilityState`, `document.hidden`, `visibilitychange` | JS, from the lifecycle (`pause`/`resume`) |
 | Video | `HTMLMediaElement`, `HTMLVideoElement`, `HTMLAudioElement` (plays nothing), `MediaError`, `TimeRanges`, `TextTrack`, `TextTrackList`, `TextTrackCue`, `VTTCue`, `TrackEvent`, `VideoPlaybackQuality` | JS over `__screenkit.media` (the platform's player; see "Video") |
 | Instances | `HTMLIFrameElement`, `window.postMessage`, `MessageEvent` with `source`, `structuredClone`, `window.parent`/`top`/`frames`/`length`, `element.focus()`, `window` `pause`/`resume` | JS over `__screenkit.instances` (a second runtime; see "Instances") |
 
@@ -775,7 +777,7 @@ it returns (`media-runtime-pause`, `media-shutdown`, and `leaks-media-shutdown` 
 
 **Deliberately absent:** MediaSource Extensions and `srcObject` (a warning, once), EME
 (`requestMediaKeySystemAccess`, `MediaKeys` -- DRM is configured through the Shaka layer), `<audio>`
-playback and Web Audio, picture-in-picture, `captureStream`, and native caption rendering (VLC's on
+playback (sound goes through Web Audio, "Audio" below), picture-in-picture, `captureStream`, and native caption rendering (VLC's on
 Linux is the one exception). `gl.texImage2D(..., video)` is not yet supported (`deferred-work.md`).
 `dom-identity-and-absence` asserts the absences.
 
@@ -784,6 +786,64 @@ build machine's `ffmpeg` (`tests/net/media.mjs`: a two-variant HLS stream with a
 a live window, DASH, MP4, CENC DASH, a FairPlay-keyed playlist, a corrupt file) and a fake licence
 server that records what reached it -- one row per line of the spec's matrix, through the element
 and through the Shaka API, on macOS, Android and the Pi. No row reaches the public internet.
+
+## Audio
+
+Web Audio, as far as HTML5 game engines use it: KAPLAY, Phaser's `WebAudioSoundManager` and
+`@pixi/sound` all run on it. The object model is JavaScript (`dom-shim.js`, "Audio"); the device,
+the decoders and the mixer are native (`core/src/audio/`, `bindings/Audio.h`).
+
+- **What exists:**
+  - `AudioContext`: `state`, `sampleRate` (48000), `currentTime`, `destination`, `resume`,
+    `suspend`, `close` and `onstatechange`.
+  - `decodeAudioData`, in both the promise and the callback form.
+  - `AudioBuffer`, including `new AudioBuffer({...})` and `getChannelData`.
+  - `AudioBufferSourceNode`: `start(when, offset, duration)`, `stop(when)`, `loop`, `loopStart`,
+    `loopEnd`, `playbackRate`, `detune` and `ended`.
+  - `GainNode`, `StereoPannerNode`, and `AudioParam` with `setValueAtTime`, the linear and
+    exponential ramps, `setTargetAtTime`, `setValueCurveAtTime`, `cancelScheduledValues` and
+    `cancelAndHoldAtTime`.
+- **Formats:** `decodeAudioData` reads WAV, MP3 and Ogg Vorbis, with the same vendored decoders on
+  every platform: dr_wav, dr_mp3 and stb_vorbis, pinned by `tools/vendor/audio-decoders.sh`. The
+  format comes from the first bytes, not from a name. Anything else, Opus included, rejects with an
+  `EncodingError`. A decoded buffer's `getChannelData()` is the native sample memory itself, not a
+  copy.
+- **How it mixes:** native mixes voices, not a graph. Each started source is one voice. The shim
+  folds every path from it to `destination`, multiplying the gains and applying the equal-power
+  pans, into a 2×2 matrix from the buffer's two channels to the two outputs. It refolds when the
+  graph or a parameter changes.
+- **A context starts `running`.** A TV has no user gesture to wait for.
+- **With no audio device,** a context runs silently on `performance.now()`'s clock, and its
+  sources still end on time. A game never waits on sound.
+- **Lifecycle:** a `Paused` runtime (Architecture.md §5.1) is silent and its contexts' clocks stand
+  still. On resume they continue where they were, so a source does not end inside a pause.
+  `document.visibilityState` is `hidden` while an instance is paused, and `visibilitychange` fires
+  on each change. KAPLAY's loop skips every frame unless the page is `visible`.
+
+**Where it differs from a browser:**
+- Automation is evaluated once a frame (about 16 ms), not per sample.
+- Connecting a node to an `AudioParam` (audio-rate modulation) is accepted and has no effect.
+- `channelCount` and `channelCountMode` are fixed: stereo, `max`.
+- A buffer the page writes to after its first `start()` is uploaded again at its next `start()`;
+  a source already playing keeps the samples it started with.
+
+**Deliberately absent:**
+- `OscillatorNode`, `BiquadFilterNode`, `AnalyserNode`, `ConvolverNode`, `DelayNode`,
+  `DynamicsCompressorNode` and `WaveShaperNode`;
+- `ScriptProcessorNode`, `AudioWorklet` and `OfflineAudioContext`;
+- `webkitAudioContext`.
+
+Their factory methods do not exist, so an engine that feature-detects falls back instead of
+breaking (`dom-identity-and-absence`, `audio-context`).
+
+**Proven by** the `audio-*` rows, each on SDL's `disk` driver, so the suite is silent and the mix
+can be read back:
+- `audio-context`: names, states and the clock.
+- `audio-decode`: WAV, MP3 and Ogg fixtures, and the `EncodingError`.
+- `audio-mix`: 0.5 through gain 0.5 and a pan hard left is 0.25 on the left and nothing on the
+  right, and an unconnected source is silent.
+- `audio-ended`: natural end, `stop()`, and loops.
+- `audio-runtime-pause` and `audio-shutdown`.
 
 ## Instances: `<iframe>`
 

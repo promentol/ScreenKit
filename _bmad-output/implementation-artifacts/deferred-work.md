@@ -772,3 +772,7 @@
   summary: Device `console` output reaches the terminal only because the macOS host's stdout is inherited.
   evidence: A host on another device (`--no-window` + a LAN host) logs to its own console. Forwarding
     `console.*` over the dev server (a `screenkit:log` event on /@screenkit/send) is the fix.
+
+- source_spec: Web Audio (`runtime/js/README.md`, "Audio"; `core/src/audio/`)
+  summary: The Web Audio nodes HTML5 game engines rarely reach for -- OscillatorNode, BiquadFilterNode, AnalyserNode, ConvolverNode, DelayNode, DynamicsCompressorNode, WaveShaperNode, ScriptProcessorNode, AudioWorklet, OfflineAudioContext -- plus sample-accurate AudioParam automation (it is evaluated once a frame today), audio-rate modulation of a parameter, and `<audio>` element playback (an HTMLAudioElement still plays nothing; KAPLAY's `loadMusic` goes through it and is silent).
+  evidence: Shipped 2026-12-20 with the set KAPLAY, Phaser's WebAudioSoundManager and @pixi/sound use -- buffer sources, gain, stereo panning, decodeAudioData (WAV, MP3, Ogg Vorbis). Each absent factory is undefined rather than stubbed, so engines that feature-detect fall back (asserted by audio-context and dom-identity-and-absence). Verified on macOS only: the audio-* rows on SDL's disk driver, plus KAPLAY and Phaser examples. Android (AAudio/OpenSL ES through SDL), tvOS (AVAudioSession category `playback`) and Linux (PipeWire/PulseAudio/ALSA through SDL) build the same code but have not been run with sound yet.

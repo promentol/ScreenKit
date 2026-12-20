@@ -1967,6 +1967,13 @@
   inherit(Document, Node);
   define(Document.prototype, parentNodeMembers('Document'));
   defineEventHandlers(Document.prototype, GLOBAL_EVENT_HANDLERS.concat(['readystatechange', 'visibilitychange']));
+  // Page Visibility: 'visible' while the context runs, 'hidden' while it is
+  // `Paused` (set by __screenkitLifecycle, below).
+  var pageVisibility = 'visible';
+  define(Document.prototype, {
+    visibilityState: { get: function () { return pageVisibility; } },
+    hidden: { get: function () { return pageVisibility !== 'visible'; } }
+  });
 
   // -------------------------------------------------------------------------
   // WebGL1 extensions
@@ -8438,7 +8445,17 @@
   // page hears about a pause while it can still run (Architecture.md 5.1).
   // `suspend` and `memorywarning` belong to the deferred fourth state and are
   // deliberately absent.
+  // Page Visibility follows the lifecycle: a `Paused` context is `hidden`, a
+  // running one `visible` (Architecture.md 5.1). Game loops such as KAPLAY's
+  // skip every frame unless `document.visibilityState` is 'visible'.
   global.__screenkitLifecycle = function (type) {
+    var visibility = type === 'pause' ? 'hidden' : type === 'resume' ? 'visible' : pageVisibility;
+    if (visibility !== pageVisibility) {
+      pageVisibility = visibility;
+      var change = new Event('visibilitychange', { bubbles: true });
+      change.isTrusted = true;
+      dispatchNow(documentNode, change);
+    }
     var event = new Event(type);
     event.isTrusted = true;
     dispatchNow(global, event);
@@ -9283,6 +9300,740 @@
     return dispatcher(documentNode.activeElement || documentNode, event);
   };
 
+
+  // -------------------------------------------------------------------------
+  // Audio: Web Audio over __screenkit.audio
+  //
+  // The object model is here; the device, the decoders and the mixer are
+  // native (core/src/audio/, bindings/Audio.h). What exists is what HTML5 game
+  // engines reach for: AudioContext, AudioBuffer and decodeAudioData (WAV, MP3,
+  // Ogg Vorbis), AudioBufferSourceNode, GainNode, StereoPannerNode, AudioParam
+  // with its automation, and an inert MediaElementAudioSourceNode (an <audio>
+  // element plays nothing, "Video" below).
+  //
+  // Native mixes voices, not a graph. Each started AudioBufferSourceNode is one
+  // voice, and the graph between it and the destination -- every path, every
+  // gain and pan along it -- is folded here into a 2x2 matrix from the buffer's
+  // two channels to the two outputs. The fold reruns whenever the graph or a
+  // parameter changes, and once a frame while an AudioParam is automating, so
+  // automation is accurate to about one frame, not to the sample.
+  //
+  // A context starts `running`: a TV has no user gesture to wait for. Without
+  // an audio device a context still runs, silently, on performance.now()'s
+  // clock, and its sources still end on time, so a game never stalls on sound.
+  //
+  // Deliberately absent: OscillatorNode, BiquadFilterNode, AnalyserNode,
+  // ConvolverNode, DelayNode, DynamicsCompressorNode, WaveShaperNode,
+  // ScriptProcessorNode, AudioWorklet, OfflineAudioContext and
+  // webkitAudioContext (deferred-work.md). Their factories do not exist, so an
+  // engine that feature-detects falls back rather than breaks.
+  //
+  // Evidence: KAPLAY creates its context, a master GainNode, decodes its "burp"
+  // at start, and plays through createBufferSource / createStereoPanner with
+  // playbackRate, detune, loop and onended; Phaser's WebAudioSoundManager and
+  // @pixi/sound use the same set.
+  // -------------------------------------------------------------------------
+
+  var audioIo = io && io.audio ? io.audio : null;
+  var audioContextStates = new WeakMap();
+  var audioNodeStates = new WeakMap();
+  var audioParamStates = new WeakMap();
+  var audioBufferStates = new WeakMap();
+  var audioDecodes = Object.create(null);   // serial -> {resolve, reject, success, error}
+  var audioVoices = Object.create(null);    // voice -> AudioBufferSourceNode
+  var audioSilenceWarned = false;
+  var AUDIO_SAMPLE_RATE = 48000;
+
+  function audioState(map, object, name) {
+    var state = map.get(object);
+    if (state === undefined) throw new TypeError('Illegal invocation: the receiver is not a ' + name);
+    return state;
+  }
+
+  // ---- AudioBuffer ----
+
+  function AudioBuffer(options) {
+    if (!(this instanceof AudioBuffer)) {
+      throw new TypeError("Failed to construct 'AudioBuffer': Please use the 'new' operator.");
+    }
+    if (options === null || typeof options !== 'object') {
+      throw new TypeError("Failed to construct 'AudioBuffer': 1 argument required, but only 0 present.");
+    }
+    var channels = options.numberOfChannels === undefined ? 1 : options.numberOfChannels >>> 0;
+    var length = options.length >>> 0;
+    var rate = +options.sampleRate;
+    if (channels < 1 || channels > 32) {
+      throw domError("Failed to construct 'AudioBuffer': numberOfChannels must be between 1 and 32.",
+                     'NotSupportedError');
+    }
+    if (length < 1) throw domError("Failed to construct 'AudioBuffer': length must be at least 1.", 'NotSupportedError');
+    if (!(rate >= 3000 && rate <= 768000)) {
+      throw domError("Failed to construct 'AudioBuffer': sampleRate " + options.sampleRate +
+                     ' is outside the range [3000, 768000].', 'NotSupportedError');
+    }
+    var data = [];
+    for (var c = 0; c < channels; c++) data.push(new Float32Array(length));
+    audioBufferStates.set(this, { sampleRate: rate, length: length, channels: data, pcm: null, decoded: false });
+  }
+  function bufferOf(value) { return audioState(audioBufferStates, value, 'AudioBuffer'); }
+  define(AudioBuffer.prototype, {
+    sampleRate: { get: function () { return bufferOf(this).sampleRate; } },
+    length: { get: function () { return bufferOf(this).length; } },
+    duration: { get: function () { var s = bufferOf(this); return s.length / s.sampleRate; } },
+    numberOfChannels: { get: function () { return bufferOf(this).channels.length; } },
+    getChannelData: function (channel) {
+      var s = bufferOf(this);
+      channel = channel >>> 0;
+      if (channel >= s.channels.length) {
+        throw domError("Failed to execute 'getChannelData' on 'AudioBuffer': channel index (" + channel +
+                       ') exceeds number of channels (' + s.channels.length + ').', 'IndexSizeError');
+      }
+      // The caller may write into it: a buffer made here is uploaded again at
+      // its next start(). A decoded buffer's arrays are the native samples.
+      if (!s.decoded) s.pcm = null;
+      return s.channels[channel];
+    },
+    copyFromChannel: function (destination, channel, start) {
+      var data = this.getChannelData(channel);
+      start = start >>> 0;
+      var n = Math.max(0, Math.min(destination.length, data.length - start));
+      for (var i = 0; i < n; i++) destination[i] = data[start + i];
+    },
+    copyToChannel: function (source, channel, start) {
+      var data = this.getChannelData(channel);
+      start = start >>> 0;
+      var n = Math.max(0, Math.min(source.length, data.length - start));
+      for (var i = 0; i < n; i++) data[start + i] = source[i];
+    }
+  });
+
+  function pcmOf(buffer) {
+    var s = bufferOf(buffer);
+    if (s.pcm === null && audioIo !== null) {
+      s.pcm = audioIo.createBuffer(s.channels.map(function (c) { return c.buffer; }), s.sampleRate);
+    }
+    return s.pcm;
+  }
+
+  // ---- AudioParam ----
+
+  function AudioParam() { throw new TypeError("Failed to construct 'AudioParam': Illegal constructor"); }
+  function newParam(node, value, min, max) {
+    var param = Object.create(AudioParam.prototype);
+    audioParamStates.set(param, { node: node, value: value, defaultValue: value, min: min, max: max, events: [] });
+    return param;
+  }
+  function paramOf(value) { return audioState(audioParamStates, value, 'AudioParam'); }
+  function paramContext(p) { return audioNodeStates.get(p.node).context; }
+  function clampParam(p, v) { return Math.min(p.max, Math.max(p.min, v)); }
+
+  // The value automation gives at context time `t`.
+  function paramValueAt(p, t) {
+    var v = p.value, prevT = 0, prevV = p.value, target = null;
+    for (var i = 0; i < p.events.length; i++) {
+      var e = p.events[i];
+      if (target !== null) {
+        // A setTargetAtTime curve runs until the next event begins.
+        var end = Math.min(t, e.time);
+        prevV = target.value + (prevV - target.value) * Math.exp(-(end - target.time) / target.timeConstant);
+        v = prevV;
+        prevT = end;
+        target = null;
+        if (e.time > t) return clampParam(p, v);
+      }
+      if (e.type === 'set' || e.type === 'target') {
+        if (e.time > t) break;
+        if (e.type === 'set') {
+          v = prevV = e.value;
+          prevT = e.time;
+        } else {
+          target = e;
+        }
+        continue;
+      }
+      // linear or exponential ramp, ending at e.time
+      if (e.time <= t) {
+        v = prevV = e.value;
+        prevT = e.time;
+        continue;
+      }
+      var f = e.time > prevT ? (t - prevT) / (e.time - prevT) : 1;
+      if (f < 0) f = 0;
+      if (e.type === 'linear') {
+        v = prevV + (e.value - prevV) * f;
+      } else {
+        v = prevV > 0 && e.value > 0 ? prevV * Math.pow(e.value / prevV, f) : prevV;
+      }
+      return clampParam(p, v);
+    }
+    if (target !== null) {
+      v = target.value + (prevV - target.value) * Math.exp(-(t - target.time) / target.timeConstant);
+    }
+    return clampParam(p, v);
+  }
+  function paramNow(param) {
+    var p = audioParamStates.get(param);
+    if (p.events.length === 0) return clampParam(p, p.value);
+    return paramValueAt(p, contextTime(paramContext(p)));
+  }
+  function schedule(param, event) {
+    var p = paramOf(param);
+    if (!isFinite(event.time) || event.time < 0) {
+      throw new RangeError('The time must be a finite, non-negative number.');
+    }
+    var i = p.events.length;
+    while (i > 0 && p.events[i - 1].time > event.time) i--;
+    p.events.splice(i, 0, event);
+    audioChanged(paramContext(p));
+    return param;
+  }
+  define(AudioParam.prototype, {
+    value: {
+      get: function () { return paramNow(this); },
+      set: function (v) {
+        var p = paramOf(this);
+        v = +v;
+        if (!isFinite(v)) throw new TypeError("Failed to set the 'value' property on 'AudioParam': The provided float value is non-finite.");
+        p.value = v;
+        p.events.length = 0;
+        audioChanged(paramContext(p));
+      }
+    },
+    defaultValue: { get: function () { return paramOf(this).defaultValue; } },
+    minValue: { get: function () { return paramOf(this).min; } },
+    maxValue: { get: function () { return paramOf(this).max; } },
+    automationRate: { get: function () { paramOf(this); return 'a-rate'; } },
+    setValueAtTime: function (value, time) { return schedule(this, { type: 'set', value: +value, time: +time }); },
+    linearRampToValueAtTime: function (value, time) {
+      return schedule(this, { type: 'linear', value: +value, time: +time });
+    },
+    exponentialRampToValueAtTime: function (value, time) {
+      if (!(+value !== 0)) throw new RangeError('The float target value provided (0) should not be in the range (-1.40130e-45, 1.40130e-45).');
+      return schedule(this, { type: 'exponential', value: +value, time: +time });
+    },
+    setTargetAtTime: function (target, time, timeConstant) {
+      if (!(+timeConstant > 0)) throw new RangeError('The timeConstant must be positive.');
+      return schedule(this, { type: 'target', value: +target, time: +time, timeConstant: +timeConstant });
+    },
+    setValueCurveAtTime: function (values, time, duration) {
+      // Approximated as linear ramps between the curve's points.
+      var n = values.length;
+      if (n < 2) throw domError('The curve must have at least two values.', 'InvalidStateError');
+      schedule(this, { type: 'set', value: +values[0], time: +time });
+      for (var i = 1; i < n; i++) {
+        schedule(this, { type: 'linear', value: +values[i], time: +time + duration * i / (n - 1) });
+      }
+      return this;
+    },
+    cancelScheduledValues: function (time) {
+      var p = paramOf(this);
+      p.events = p.events.filter(function (e) { return e.time < time; });
+      audioChanged(paramContext(p));
+      return this;
+    },
+    cancelAndHoldAtTime: function (time) {
+      var p = paramOf(this);
+      var held = paramValueAt(p, +time);
+      p.events = p.events.filter(function (e) { return e.time < time; });
+      p.events.push({ type: 'set', value: held, time: +time });
+      audioChanged(paramContext(p));
+      return this;
+    }
+  });
+  global.AudioParam = AudioParam;
+
+  // ---- AudioNode and the nodes ----
+
+  function AudioNode() { throw new TypeError("Failed to construct 'AudioNode': Illegal constructor"); }
+  inherit(AudioNode, EventTarget);
+  function nodeState(value) { return audioState(audioNodeStates, value, 'AudioNode'); }
+  function newNode(proto, context, kind, inputs, outputs) {
+    var node = Object.create(proto);
+    audioNodeStates.set(node, {
+      context: context, kind: kind, inputs: inputs, outputs: outputs, targets: [], params: {}
+    });
+    return node;
+  }
+  define(AudioNode.prototype, {
+    context: { get: function () { return nodeState(this).context; } },
+    numberOfInputs: { get: function () { return nodeState(this).inputs; } },
+    numberOfOutputs: { get: function () { return nodeState(this).outputs; } },
+    channelCount: { get: function () { nodeState(this); return 2; }, set: function () {} },
+    channelCountMode: { get: function () { nodeState(this); return 'max'; }, set: function () {} },
+    channelInterpretation: { get: function () { nodeState(this); return 'speakers'; }, set: function () {} },
+    connect: function (destination) {
+      var s = nodeState(this);
+      if (audioParamStates.has(destination)) {
+        // Audio-rate modulation of a parameter is not mixed: accepted, inaudible.
+        return undefined;
+      }
+      var d = audioNodeStates.get(destination);
+      if (d === undefined) {
+        throw new TypeError("Failed to execute 'connect' on 'AudioNode': parameter 1 is not of type 'AudioNode'.");
+      }
+      if (d.context !== s.context) {
+        throw domError("Failed to execute 'connect' on 'AudioNode': cannot connect to an AudioNode belonging to a different audio context.", 'InvalidAccessError');
+      }
+      if (s.outputs === 0 || d.inputs === 0) {
+        throw domError("Failed to execute 'connect' on 'AudioNode': output or input index out of range.", 'IndexSizeError');
+      }
+      if (s.targets.indexOf(destination) === -1) s.targets.push(destination);
+      audioChanged(s.context);
+      return destination;
+    },
+    disconnect: function (destination) {
+      var s = nodeState(this);
+      if (destination === undefined || typeof destination === 'number') {
+        s.targets.length = 0;
+      } else {
+        var i = s.targets.indexOf(destination);
+        if (i === -1 && !audioParamStates.has(destination)) {
+          throw domError("Failed to execute 'disconnect' on 'AudioNode': the given destination is not connected.", 'InvalidAccessError');
+        }
+        if (i !== -1) s.targets.splice(i, 1);
+      }
+      audioChanged(s.context);
+    }
+  });
+  global.AudioNode = AudioNode;
+
+  function AudioDestinationNode() { throw new TypeError("Failed to construct 'AudioDestinationNode': Illegal constructor"); }
+  inherit(AudioDestinationNode, AudioNode);
+  define(AudioDestinationNode.prototype, {
+    maxChannelCount: { get: function () { nodeState(this); return 2; } }
+  });
+  global.AudioDestinationNode = AudioDestinationNode;
+
+  function requireContext(context, iface) {
+    if (!audioContextStates.has(context)) {
+      throw new TypeError("Failed to construct '" + iface + "': parameter 1 is not of type 'BaseAudioContext'.");
+    }
+  }
+
+  function GainNode(context, options) {
+    if (!(this instanceof GainNode)) throw new TypeError("Failed to construct 'GainNode': Please use the 'new' operator.");
+    requireContext(context, 'GainNode');
+    return makeGain(context, options);
+  }
+  inherit(GainNode, AudioNode);
+  define(GainNode.prototype, { gain: { get: function () { return nodeState(this).params.gain; } } });
+  global.GainNode = GainNode;
+  function makeGain(context, options) {
+    var node = newNode(GainNode.prototype, context, 'gain', 1, 1);
+    nodeState(node).params.gain = newParam(node, options && options.gain !== undefined ? +options.gain : 1,
+                                           -3.4028234663852886e38, 3.4028234663852886e38);
+    return node;
+  }
+
+  function StereoPannerNode(context, options) {
+    if (!(this instanceof StereoPannerNode)) {
+      throw new TypeError("Failed to construct 'StereoPannerNode': Please use the 'new' operator.");
+    }
+    requireContext(context, 'StereoPannerNode');
+    return makePanner(context, options);
+  }
+  inherit(StereoPannerNode, AudioNode);
+  define(StereoPannerNode.prototype, { pan: { get: function () { return nodeState(this).params.pan; } } });
+  global.StereoPannerNode = StereoPannerNode;
+  function makePanner(context, options) {
+    var node = newNode(StereoPannerNode.prototype, context, 'panner', 1, 1);
+    nodeState(node).params.pan = newParam(node, options && options.pan !== undefined ? +options.pan : 0, -1, 1);
+    return node;
+  }
+
+  function AudioScheduledSourceNode() {
+    throw new TypeError("Failed to construct 'AudioScheduledSourceNode': Illegal constructor");
+  }
+  inherit(AudioScheduledSourceNode, AudioNode);
+  defineEventHandlers(AudioScheduledSourceNode.prototype, ['ended']);
+  global.AudioScheduledSourceNode = AudioScheduledSourceNode;
+
+  function AudioBufferSourceNode(context, options) {
+    if (!(this instanceof AudioBufferSourceNode)) {
+      throw new TypeError("Failed to construct 'AudioBufferSourceNode': Please use the 'new' operator.");
+    }
+    requireContext(context, 'AudioBufferSourceNode');
+    return makeSource(context, options);
+  }
+  inherit(AudioBufferSourceNode, AudioScheduledSourceNode);
+  function sourceState(value) {
+    var s = nodeState(value);
+    if (s.kind !== 'source') throw new TypeError('Illegal invocation: the receiver is not an AudioBufferSourceNode');
+    return s;
+  }
+  function makeSource(context, options) {
+    var node = newNode(AudioBufferSourceNode.prototype, context, 'source', 0, 1);
+    var s = nodeState(node);
+    options = options || {};
+    s.params.playbackRate = newParam(node, options.playbackRate !== undefined ? +options.playbackRate : 1,
+                                     -3.4028234663852886e38, 3.4028234663852886e38);
+    s.params.detune = newParam(node, options.detune !== undefined ? +options.detune : 0,
+                               -3.4028234663852886e38, 3.4028234663852886e38);
+    s.buffer = null;
+    s.loop = !!options.loop;
+    s.loopStart = options.loopStart !== undefined ? +options.loopStart : 0;
+    s.loopEnd = options.loopEnd !== undefined ? +options.loopEnd : 0;
+    s.started = false;
+    s.pending = null;   // start() before a buffer was set: {when, offset, duration}
+    s.voice = 0;
+    s.ended = false;
+    s.silentTimer = null;
+    if (options.buffer) node.buffer = options.buffer;
+    return node;
+  }
+  define(AudioBufferSourceNode.prototype, {
+    buffer: {
+      get: function () { return sourceState(this).buffer; },
+      set: function (value) {
+        var s = sourceState(this);
+        if (value !== null && !audioBufferStates.has(value)) {
+          throw new TypeError("Failed to set the 'buffer' property on 'AudioBufferSourceNode': The provided value is not of type 'AudioBuffer'.");
+        }
+        if (s.buffer !== null && value !== null) {
+          throw domError("Failed to set the 'buffer' property on 'AudioBufferSourceNode': Cannot set buffer to non-null after it has been already been set to a non-null buffer.", 'InvalidStateError');
+        }
+        s.buffer = value;
+        if (value !== null && s.pending !== null) {
+          var p = s.pending;
+          s.pending = null;
+          startVoice(this, s, p.when, p.offset, p.duration);
+        }
+      }
+    },
+    playbackRate: { get: function () { return sourceState(this).params.playbackRate; } },
+    detune: { get: function () { return sourceState(this).params.detune; } },
+    loop: {
+      get: function () { return sourceState(this).loop; },
+      set: function (v) { var s = sourceState(this); s.loop = !!v; audioChanged(s.context); }
+    },
+    loopStart: {
+      get: function () { return sourceState(this).loopStart; },
+      set: function (v) { var s = sourceState(this); s.loopStart = +v || 0; audioChanged(s.context); }
+    },
+    loopEnd: {
+      get: function () { return sourceState(this).loopEnd; },
+      set: function (v) { var s = sourceState(this); s.loopEnd = +v || 0; audioChanged(s.context); }
+    },
+    start: function (when, offset, duration) {
+      var s = sourceState(this);
+      if (s.started) {
+        throw domError("Failed to execute 'start' on 'AudioBufferSourceNode': cannot call start more than once.", 'InvalidStateError');
+      }
+      when = when === undefined ? 0 : +when;
+      offset = offset === undefined ? 0 : +offset;
+      if (!(when >= 0) || !(offset >= 0) || (duration !== undefined && !(+duration >= 0))) {
+        throw new RangeError("Failed to execute 'start' on 'AudioBufferSourceNode': times must be non-negative.");
+      }
+      s.started = true;
+      if (s.buffer === null) {
+        s.pending = { when: when, offset: offset, duration: duration === undefined ? Infinity : +duration };
+        return;
+      }
+      startVoice(this, s, when, offset, duration === undefined ? Infinity : +duration);
+    },
+    stop: function (when) {
+      var s = sourceState(this);
+      if (!s.started) {
+        throw domError("Failed to execute 'stop' on 'AudioScheduledSourceNode': cannot call stop without calling start first.", 'InvalidStateError');
+      }
+      when = when === undefined ? 0 : +when;
+      if (!(when >= 0)) throw new RangeError("Failed to execute 'stop' on 'AudioScheduledSourceNode': the time must be non-negative.");
+      if (s.ended) return;
+      if (s.voice !== 0) {
+        audioIo.stop(s.voice, when);
+      } else if (s.pending !== null || s.silentTimer !== null || contextOf(s.context).id === 0) {
+        // Never reached native: end it on the context's clock.
+        s.pending = null;
+        if (s.silentTimer !== null) global.clearTimeout(s.silentTimer);
+        var node = this;
+        s.silentTimer = global.setTimeout(function () { endSource(node); },
+                                          Math.max(0, when - contextTime(s.context)) * 1000);
+      }
+    }
+  });
+  global.AudioBufferSourceNode = AudioBufferSourceNode;
+
+  function MediaElementAudioSourceNode() {
+    throw new TypeError("Failed to construct 'MediaElementAudioSourceNode': Illegal constructor");
+  }
+  inherit(MediaElementAudioSourceNode, AudioNode);
+  define(MediaElementAudioSourceNode.prototype, {
+    mediaElement: { get: function () { return nodeState(this).element; } }
+  });
+  global.MediaElementAudioSourceNode = MediaElementAudioSourceNode;
+
+  // ---- the fold: graph -> one matrix per voice ----
+
+  function sourceRate(s) {
+    return paramNow(s.params.playbackRate) * Math.pow(2, paramNow(s.params.detune) / 1200);
+  }
+
+  // Every path from `node` to the destination, `m` the matrix so far
+  // ({ll, rl, lr, rr, mono}), summed into `out`.
+  function foldPaths(node, m, out, depth) {
+    if (depth > 64) return;  // a cycle: Web Audio would need a DelayNode in it
+    var s = audioNodeStates.get(node);
+    if (s.kind === 'destination') {
+      out.ll += m.ll; out.rl += m.rl;
+      // A mono signal reaches the speakers on both sides.
+      if (m.mono) { out.lr += m.ll; out.rr += m.rl; } else { out.lr += m.lr; out.rr += m.rr; }
+      return;
+    }
+    var next = m;
+    if (s.kind === 'gain') {
+      var g = paramNow(s.params.gain);
+      next = { ll: m.ll * g, rl: m.rl * g, lr: m.lr * g, rr: m.rr * g, mono: m.mono };
+    } else if (s.kind === 'panner') {
+      var pan = paramNow(s.params.pan);
+      if (m.mono) {
+        var x = (pan + 1) / 2 * Math.PI / 2;
+        var cl = Math.cos(x), cr = Math.sin(x);
+        next = { ll: m.ll * cl, rl: m.rl * cl, lr: m.ll * cr, rr: m.rl * cr, mono: false };
+      } else {
+        var y = (pan <= 0 ? pan + 1 : pan) * Math.PI / 2;
+        var gl = Math.cos(y), gr = Math.sin(y);
+        if (pan <= 0) {
+          next = { ll: m.ll + m.lr * gl, rl: m.rl + m.rr * gl, lr: m.lr * gr, rr: m.rr * gr, mono: false };
+        } else {
+          next = { ll: m.ll * gl, rl: m.rl * gl, lr: m.lr + m.ll * gr, rr: m.rr + m.rl * gr, mono: false };
+        }
+      }
+    }
+    for (var i = 0; i < s.targets.length; i++) foldPaths(s.targets[i], next, out, depth + 1);
+  }
+
+  function voiceParams(source, s) {
+    var mono = audioBufferStates.get(s.buffer).channels.length === 1;
+    // A mono buffer is read as l == r natively, so only its left column counts.
+    var start = mono ? { ll: 1, rl: 0, lr: 0, rr: 0, mono: true } : { ll: 1, rl: 0, lr: 0, rr: 1, mono: false };
+    var out = { ll: 0, rl: 0, lr: 0, rr: 0 };
+    for (var i = 0; i < s.targets.length; i++) foldPaths(s.targets[i], start, out, 1);
+    return {
+      rate: sourceRate(s), ll: out.ll, rl: out.rl, lr: out.lr, rr: out.rr,
+      loop: s.loop, loopStart: s.loopStart, loopEnd: s.loopEnd
+    };
+  }
+
+  function startVoice(source, s, when, offset, duration) {
+    var c = contextOf(s.context);
+    if (c.state === 'closed') return;
+    if (c.id === 0) {
+      // No device: the source still ends when it would have.
+      if (!s.loop) {
+        var b = audioBufferStates.get(s.buffer);
+        var playable = Math.min(duration, Math.max(0, b.length / b.sampleRate - offset));
+        var rate = Math.abs(sourceRate(s)) || 1;
+        var delay = Math.max(0, when - contextTime(s.context)) + playable / rate;
+        s.silentTimer = global.setTimeout(function () { endSource(source); }, delay * 1000);
+      }
+      return;
+    }
+    s.voice = audioIo.start(c.id, pcmOf(s.buffer), when, offset, duration, voiceParams(source, s));
+    if (s.voice !== 0) {
+      audioVoices[s.voice] = source;
+      c.sources.push(source);
+    }
+  }
+
+  function endSource(source) {
+    var s = audioNodeStates.get(source);
+    if (s.ended) return;
+    s.ended = true;
+    s.silentTimer = null;
+    if (s.voice !== 0) {
+      delete audioVoices[s.voice];
+      var c = contextOf(s.context);
+      var i = c.sources.indexOf(source);
+      if (i !== -1) c.sources.splice(i, 1);
+    }
+    var event = new Event('ended');
+    event.isTrusted = true;
+    dispatchNow(source, event);
+  }
+
+  // Refold every playing source of a context, once, at the end of this turn.
+  function audioChanged(context) {
+    var c = audioContextStates.get(context);
+    if (c === undefined || c.refold || c.id === 0) return;
+    c.refold = true;
+    Promise.resolve().then(function () { refold(c); });
+  }
+  function refold(c) {
+    c.refold = false;
+    var automating = false;
+    for (var i = 0; i < c.sources.length; i++) {
+      var s = audioNodeStates.get(c.sources[i]);
+      if (s.voice !== 0) audioIo.update(s.voice, voiceParams(c.sources[i], s));
+    }
+    // While a parameter is still moving, refold once a frame.
+    c.params.forEach(function (p) {
+      var ps = audioParamStates.get(p);
+      if (ps.events.length > 0 && ps.events[ps.events.length - 1].time + 5 > contextTime(c.context)) automating = true;
+    });
+    if (automating && c.sources.length > 0 && c.tick === null) {
+      c.tick = global.setTimeout(function () { c.tick = null; audioChanged(c.context); }, 16);
+    }
+  }
+
+  // ---- the contexts ----
+
+  function BaseAudioContext() { throw new TypeError("Failed to construct 'BaseAudioContext': Illegal constructor"); }
+  inherit(BaseAudioContext, EventTarget);
+  defineEventHandlers(BaseAudioContext.prototype, ['statechange']);
+  function contextOf(value) { return audioState(audioContextStates, value, 'BaseAudioContext'); }
+  function contextTime(context) {
+    var c = audioContextStates.get(context);
+    if (c.id !== 0) return audioIo.currentTime(c.id);
+    // No device: the context's own clock, from performance.now().
+    var now = global.performance.now();
+    return (c.silentElapsed + (c.state === 'running' ? now - c.silentSince : 0)) / 1000;
+  }
+  function setContextState(context, c, state) {
+    if (c.state === state) return;
+    if (c.id === 0) {
+      var now = global.performance.now();
+      if (c.state === 'running') c.silentElapsed += now - c.silentSince;
+      c.silentSince = now;
+    }
+    c.state = state;
+    global.setTimeout(function () {
+      var event = new Event('statechange');
+      event.isTrusted = true;
+      dispatchNow(context, event);
+    }, 0);
+  }
+  function trackParams(c, node) {
+    var params = audioNodeStates.get(node).params;
+    Object.keys(params).forEach(function (k) { c.params.push(params[k]); });
+    return node;
+  }
+  define(BaseAudioContext.prototype, {
+    state: { get: function () { return contextOf(this).state; } },
+    sampleRate: { get: function () { contextOf(this); return AUDIO_SAMPLE_RATE; } },
+    currentTime: { get: function () { contextOf(this); return contextTime(this); } },
+    destination: { get: function () { return contextOf(this).destination; } },
+    listener: { get: function () { contextOf(this); return null; } },
+    createGain: function () { return trackParams(contextOf(this), makeGain(this)); },
+    createStereoPanner: function () { return trackParams(contextOf(this), makePanner(this)); },
+    createBufferSource: function () { return trackParams(contextOf(this), makeSource(this)); },
+    createBuffer: function (numberOfChannels, length, sampleRate) {
+      contextOf(this);
+      return new AudioBuffer({ numberOfChannels: numberOfChannels, length: length, sampleRate: sampleRate });
+    },
+    decodeAudioData: function (data, success, error) {
+      contextOf(this);
+      return new Promise(function (resolve, reject) {
+        var fail = function (e) {
+          if (typeof error === 'function') error(e);
+          reject(e);
+        };
+        if (!(data instanceof ArrayBuffer)) {
+          fail(new TypeError("Failed to execute 'decodeAudioData' on 'BaseAudioContext': parameter 1 is not of type 'ArrayBuffer'."));
+          return;
+        }
+        if (audioIo === null) {
+          fail(domError('Unable to decode audio data: no audio decoder.', 'EncodingError'));
+          return;
+        }
+        var serial = audioIo.decode(data);
+        audioDecodes[serial] = { resolve: resolve, fail: fail, success: success };
+      });
+    },
+    createMediaElementSource: function (element) {
+      var node = newNode(MediaElementAudioSourceNode.prototype, this, 'media', 0, 1);
+      contextOf(this);
+      nodeState(node).element = element;
+      return node;
+    }
+  });
+  global.BaseAudioContext = BaseAudioContext;
+
+  function AudioContext(options) {
+    if (!(this instanceof AudioContext)) {
+      throw new TypeError("Failed to construct 'AudioContext': Please use the 'new' operator.");
+    }
+    var id = 0;
+    try {
+      id = audioIo.createContext();
+    } catch (e) {
+      if (!audioSilenceWarned) {
+        audioSilenceWarned = true;
+        console.warn('ScreenKit: ' + (e && e.message ? e.message : e) +
+                     ' -- AudioContext runs silently on its own clock.');
+      }
+    }
+    var c = {
+      id: id, context: this, state: 'running', destination: null, sources: [], params: [],
+      refold: false, tick: null, silentSince: global.performance.now(), silentElapsed: 0
+    };
+    audioContextStates.set(this, c);
+    c.destination = newNode(AudioDestinationNode.prototype, this, 'destination', 1, 0);
+  }
+  inherit(AudioContext, BaseAudioContext);
+  function settle(context, c, state, native) {
+    return new Promise(function (resolve, reject) {
+      if (c.state === 'closed') {
+        reject(domError('Cannot ' + native + ' a closed AudioContext.', 'InvalidStateError'));
+        return;
+      }
+      if (c.id !== 0) audioIo[native](c.id);
+      setContextState(context, c, state);
+      resolve();
+    });
+  }
+  define(AudioContext.prototype, {
+    baseLatency: { get: function () { contextOf(this); return 0.01; } },
+    outputLatency: { get: function () { contextOf(this); return 0.02; } },
+    resume: function () { return settle(this, contextOf(this), 'running', 'resume'); },
+    suspend: function () { return settle(this, contextOf(this), 'suspended', 'suspend'); },
+    close: function () {
+      var context = this, c = contextOf(this);
+      return new Promise(function (resolve, reject) {
+        if (c.state === 'closed') {
+          reject(domError('Cannot close a closed AudioContext.', 'InvalidStateError'));
+          return;
+        }
+        if (c.id !== 0) {
+          audioIo.close(c.id);
+          c.sources.forEach(function (source) { delete audioVoices[audioNodeStates.get(source).voice]; });
+          c.sources.length = 0;
+        }
+        setContextState(context, c, 'closed');
+        resolve();
+      });
+    },
+    getOutputTimestamp: function () {
+      var t = contextTime(this);
+      return { contextTime: t, performanceTime: global.performance.now() };
+    }
+  });
+
+  if (audioIo !== null) {
+    global.AudioContext = AudioContext;
+    global.AudioBuffer = AudioBuffer;
+    audioIo.onevent = function (type, payload) {
+      if (type === 'ended') {
+        var source = audioVoices[payload.voice];
+        if (source !== undefined) endSource(source);
+        return;
+      }
+      var entry = audioDecodes[payload.serial];
+      if (entry === undefined) return;
+      delete audioDecodes[payload.serial];
+      if (type === 'decodeError') {
+        entry.fail(domError('Unable to decode audio data: ' + payload.message, 'EncodingError'));
+        return;
+      }
+      var buffer = Object.create(AudioBuffer.prototype);
+      audioBufferStates.set(buffer, {
+        sampleRate: payload.sampleRate, length: payload.length,
+        channels: payload.channels.map(function (b) { return new Float32Array(b); }),
+        pcm: payload.pcm, decoded: true
+      });
+      if (typeof entry.success === 'function') entry.success(buffer);
+      entry.resolve(buffer);
+    };
+  }
 
   // -------------------------------------------------------------------------
   // Gamepads: the W3C Gamepad API

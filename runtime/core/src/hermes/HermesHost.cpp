@@ -14,6 +14,7 @@
 #include "../bindings/HostIO.h"
 #include "../bindings/Canvas.h"
 #include "../bindings/Instance.h"
+#include "../bindings/Audio.h"
 #include "../bindings/Media.h"
 #include "../bindings/Net.h"
 #include "../bindings/Text.h"
@@ -103,6 +104,7 @@ std::shared_ptr<HermesHost> HermesHost::start(RuntimeConfig config) {
   host->loop_ = EventLoop::create(std::move(delegate), host->config_.name);
   host->objects_ = std::make_shared<SharedObjectRegistry>();
   host->mediaRegistry_ = makeMediaRegistry();
+  host->audioOwner_ = makeAudioOwner();
 
   // SDL names the thread for us -- no pthread_setname_np, and it works the same
   // way on every platform SDL supports.
@@ -185,6 +187,9 @@ void HermesHost::threadMain() {
         // layer answers goes out through __screenkit.net.
         media_ = installMedia(*runtime_, std::make_shared<HermesExecutor>(weak_from_this()), loop_,
                               mediaRegistry_, config_);
+        // Web Audio is media too: a sandbox without allow-media gets neither.
+        audio_ = installAudio(*runtime_, std::make_shared<HermesExecutor>(weak_from_this()), loop_,
+                              audioOwner_, config_);
       } else {
         log(LogLevel::Log, config_.name,
             "sandboxed without allow-media: __screenkit.media is not installed, and <video> reports "
@@ -295,6 +300,7 @@ void HermesHost::threadMain() {
   // still in the compositor's list when its texture is deleted below.
   if (canvas_) shutdownCanvas(*canvas_);
   if (media_) shutdownMedia(*media_);
+  if (audio_) shutdownAudio(*audio_);
   if (net_) shutdownNet(*net_);
   // 2. refuse new work and hand every queued task to its cancel;
   queue_->close();
@@ -355,6 +361,7 @@ void HermesHost::setPaused(bool paused) {
   // are told directly, from this thread -- a task would wait behind the very
   // gate that was just closed.
   if (mediaRegistry_) setMediaRuntimePaused(*mediaRegistry_, paused);
+  if (audioOwner_) setAudioRuntimePaused(*audioOwner_, paused);
 }
 
 void HermesHost::pause() {

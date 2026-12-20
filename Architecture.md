@@ -51,6 +51,7 @@ runtime/core/src/
 ├── gl/           context management + GLES entry points (generated from .def tables)
 ├── compositor/   layer tree → swapchain · EGL fences
 ├── media/        player interface + Apple / Android / Linux backends
+├── audio/        Web Audio's mixer and decoders over one SDL3 playback stream
 ├── io/           fetch · WebSocket · TLS · file · stb_image decode   (today: net/ + bindings/HostIO)
 └── bundle/       .skpkg loader · manifest · update store
 ```
@@ -268,6 +269,24 @@ What differs between the three players is recorded, not hidden, and asserted per
 `media-*` rows (`runtime/js/README.md`, "Where the platforms differ"): no DASH on Apple (4000), no
 ClearKey on Apple or Linux (6001), and on Linux only the playing variant listed and captions drawn by
 VLC into the picture.
+
+---
+
+### 4.1 Sound: Web Audio over one native mixer
+
+Games make sound through Web Audio, not `<audio>`, so that is what ScreenKit provides
+(`runtime/js/README.md`, "Audio"). It follows the same split as everything else:
+- **JavaScript holds the object model:** `AudioContext`, the nodes and `AudioParam`.
+- **Native holds the rest** (`core/src/audio/`): one SDL3 playback stream (float32 stereo at
+  48 kHz), a mixer, and the WAV, MP3 and Ogg Vorbis decoders. The decoders are dr_wav, dr_mp3 and
+  stb_vorbis, single files pinned by sha256 like cpp-httplib.
+
+The mixer mixes voices, not a graph. The shim folds each source's paths to the destination into a
+2×2 gain matrix and sends that native, so the audio thread does nothing per node and never touches
+JSI.
+
+A `Paused` runtime is silent and its clock stands still (§5.1). The same pause also sets
+`document.visibilityState` to `hidden`.
 
 ---
 
