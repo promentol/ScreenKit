@@ -99,21 +99,36 @@ Samsung Tizen, LG webOS and VIDAA aren't planned: they already run HTML5 apps ou
 
 ### Linux-based gaming OSes
 
-Retro consoles, handhelds and single-board computers, from Raspberry Pi boxes to Anbernic- and
-Miyoo-class handhelds.
+Retro consoles, handhelds and single-board computers, from Raspberry Pi boxes to Anbernic, TrimUI
+and Steam Deck. ScreenKit ships a native Linux binary, so it only targets OSes that can run native
+Linux apps. Most handheld firmwares get those through [PortMaster](https://portmaster.games), the
+ports installer that runs on [40+ Linux handhelds](https://portmaster.games/installation/supported-handhelds/).
 
-| Platform | Status | Notes |
+| OS | Status | Notes |
 |---|---|---|
-| **[Batocera](https://batocera.org)** | ✅ | Raspberry Pi; Wayland (sway), libvlc (`tools/batocera/pi.sh`) |
-| **[PortMaster](https://portmaster.games)** | 📋 | Ship a ScreenKit game as a port, installed from PortMaster on each OS marked "Through PortMaster" |
-| **[ROCKNIX](https://rocknix.org)** | 📋 | Through PortMaster |
-| **[Knulli](https://knulli.org)** | 📋 | Through PortMaster |
-| **[muOS](https://muos.dev)** | 📋 | Through PortMaster |
-| **[ArkOS](https://github.com/christianhaitian/arkos)** | 📋 | Through PortMaster |
-| **[AmberELEC](https://amberelec.org)** | 📋 | Through PortMaster |
-| **UnofficialOS** | 📋 | Through PortMaster |
-| **[Recalbox](https://www.recalbox.com)**, **[RetroPie](https://retropie.org.uk)**, **[Lakka](https://www.lakka.tv)** | 🔍 | No PortMaster; would need a port of their own |
-| **SteamOS** (Steam Deck) | 🔍 | No PortMaster; would follow from the Linux desktop host |
+| **[Batocera](https://batocera.org)** | ✅ | Runs natively on Raspberry Pi: Wayland (sway), libvlc (`tools/batocera/pi.sh`); PortMaster too |
+| **[PortMaster](https://portmaster.games)** | 📋 | Not an OS: the channel that ships a ScreenKit game to every OS marked "PortMaster" |
+| **[ROCKNIX](https://rocknix.org)** | 📋 | PortMaster |
+| **[Knulli](https://knulli.org)** | 📋 | PortMaster |
+| **[muOS](https://muos.dev)** | 📋 | PortMaster |
+| **[ArkOS](https://github.com/christianhaitian/arkos)** | 📋 | PortMaster, including the community-maintained ArkOS builds |
+| **[AmberELEC](https://amberelec.org)** | 📋 | PortMaster |
+| **EmuELEC** | 📋 | PortMaster |
+| **UnofficialOS** | 📋 | PortMaster |
+| **TheRA** | 📋 | PortMaster |
+| **TrimUI** firmware (Brick, Smart Pro) | 📋 | PortMaster |
+| **[SteamOS](https://store.steampowered.com/steamos)** | 🔍 | Native Linux apps; PortMaster through RetroDECK; follows from the Linux desktop host |
+| **[Bazzite](https://bazzite.gg)** | 🔍 | Fedora-based; native Linux apps |
+| **[ChimeraOS](https://chimeraos.org)** | 🔍 | Arch-based; native Linux apps |
+| **[Nobara](https://nobaraproject.org)** | 🔍 | Fedora-based; native Linux apps |
+| **[RetroPie](https://retropie.org.uk)** | 🔍 | Runs on Raspberry Pi OS, so native Linux apps run beside it |
+| **REG-Linux** | 🔍 | Batocera-derived; native ports |
+| **dArkOS** | 🔍 | ArkOS successor; PortMaster support not confirmed |
+| **CrossMix-OS** | 🔍 | TrimUI Smart Pro; PortMaster support not confirmed |
+| **spruceOS** | 🔍 | Miyoo A30 / Flip; PortMaster support not confirmed |
+
+**Not supported:** [Lakka](https://www.lakka.tv) and [Recalbox](https://www.recalbox.com). They run
+emulator cores, not native Linux apps.
 
 ### Game consoles
 
