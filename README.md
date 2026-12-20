@@ -9,6 +9,27 @@ browser inside: just your code, running on the GPU.
 If you know **Apache Cordova**, **Capacitor** or **Expo**, you already know the idea. ScreenKit
 brings it to screens those tools don't reach.
 
+## ✨ Features
+
+- 🎯 **No HTML, no CSS. Just WebGL and the web APIs.** Your app draws to a `<canvas>`, and there is no layout engine or stylesheet to fight. In exchange you get every pixel of the GPU and a start-up measured in seconds, not a browser boot:
+  - **Graphics:** WebGL, WebGL2 and Canvas2D (text, images, pixels).
+  - **Input:** keyboard and TV remote events, and the Gamepad API with rumble.
+  - **Network:** `fetch`, `XMLHttpRequest`, `WebSocket` and `EventSource`.
+  - **Storage:** `localStorage`, persistent on the device (`NSUserDefaults` on Apple TV, the app's private files on Android TV and Linux), and `sessionStorage`.
+  - **Timing:** `requestAnimationFrame`, timers and `performance`.
+  - **Data:** `URL`, `TextEncoder`/`TextDecoder`, `Blob`, `crypto.getRandomValues` and `structuredClone`.
+  - **Media:** `<video>` and `<audio>` through the platform's player, and Web Audio: the full node graph (oscillators, filters, delays, compressor, convolver, analyser, panner), sample-accurate automation, `OfflineAudioContext`, `decodeAudioData` for WAV, MP3 and Ogg Vorbis.
+- 🧩 **Add it to the project you have.** `screenkit init` detects Vite, esbuild or webpack and adds a ScreenKit build beside your web build. Your browser build stays untouched.
+- 📦 **One package, every platform.** `screenkit build` produces a single `app.skpkg`, and the same package runs on every target.
+- ⚡ **No native compile, ever.** The runtime is a prebuilt native shell, like Capacitor's. No Xcode project, Gradle file or C++ to maintain.
+- 🔥 **Live reload on a real TV.** `screenkit dev` runs your own dev server, with your bundler's HMR, on a TV or in a desktop window.
+- 📱 **ScreenKit Go**, in the spirit of Expo Go. Install it on the TV once; it finds your dev server on the LAN, and the remote's Menu key opens a dev menu.
+- 🚀 **Fast start-up.** JavaScript is compiled to bytecode at build time, so the device never parses source. **Hermes** interprets that bytecode, and **SpiderMonkey** JIT-compiles the hot code where the platform allows it.
+- 🎮 **WebGL on the metal.** WebGL and WebGL2 run on the GPU through SDL3, with ANGLE on Apple. Lightning, Blits, PixiJS and Phaser run as they are.
+- 🎬 **Real video, with DRM.** `<video>` plays through the platform's own player: AVPlayer on Apple TV, ExoPlayer on Android TV, libvlc on Linux. FairPlay and Widevine are supported. A Shaka Player–compatible API is included.
+- 🌐 **The web APIs you use.** `fetch`, XHR, WebSocket, EventSource, `localStorage`, timers and `requestAnimationFrame` are all there, on each platform's own network stack.
+- 🪶 **Small.** One process and tens of megabytes of memory, not a bundled Chromium.
+
 ## 👥 Who it's for
 
 ScreenKit is built for two kinds of developers.
@@ -57,27 +78,6 @@ Web Audio for sound, and `localStorage` for saves. The same package that runs on
 macOS today, with Linux and Windows under construction (see below).
 
 ---
-
-## ✨ Features
-
-- 🎯 **No HTML, no CSS. Just WebGL and the web APIs.** Your app draws to a `<canvas>`, and there is no layout engine or stylesheet to fight. In exchange you get every pixel of the GPU and a start-up measured in seconds, not a browser boot:
-  - **Graphics:** WebGL, WebGL2 and Canvas2D (text, images, pixels).
-  - **Input:** keyboard and TV remote events, and the Gamepad API with rumble.
-  - **Network:** `fetch`, `XMLHttpRequest`, `WebSocket` and `EventSource`.
-  - **Storage:** `localStorage`, persistent on the device (`NSUserDefaults` on Apple TV, the app's private files on Android TV and Linux), and `sessionStorage`.
-  - **Timing:** `requestAnimationFrame`, timers and `performance`.
-  - **Data:** `URL`, `TextEncoder`/`TextDecoder`, `Blob`, `crypto.getRandomValues` and `structuredClone`.
-  - **Media:** `<video>` and `<audio>` through the platform's player, and Web Audio: the full node graph (oscillators, filters, delays, compressor, convolver, analyser, panner), sample-accurate automation, `OfflineAudioContext`, `decodeAudioData` for WAV, MP3 and Ogg Vorbis.
-- 🧩 **Add it to the project you have.** `screenkit init` detects Vite, esbuild or webpack and adds a ScreenKit build beside your web build. Your browser build stays untouched.
-- 📦 **One package, every platform.** `screenkit build` produces a single `app.skpkg`, and the same package runs on every target.
-- ⚡ **No native compile, ever.** The runtime is a prebuilt native shell, like Capacitor's. No Xcode project, Gradle file or C++ to maintain.
-- 🔥 **Live reload on a real TV.** `screenkit dev` runs your own dev server, with your bundler's HMR, on a TV or in a desktop window.
-- 📱 **ScreenKit Go**, in the spirit of Expo Go. Install it on the TV once; it finds your dev server on the LAN, and the remote's Menu key opens a dev menu.
-- 🚀 **Fast start-up.** JavaScript is compiled to bytecode at build time, so the device never parses source. **Hermes** interprets that bytecode, and **SpiderMonkey** JIT-compiles the hot code where the platform allows it.
-- 🎮 **WebGL on the metal.** WebGL and WebGL2 run on the GPU through SDL3, with ANGLE on Apple. Lightning, Blits, PixiJS and Phaser run as they are.
-- 🎬 **Real video, with DRM.** `<video>` plays through the platform's own player: AVPlayer on Apple TV, ExoPlayer on Android TV, libvlc on Linux. FairPlay and Widevine are supported. A Shaka Player–compatible API is included.
-- 🌐 **The web APIs you use.** `fetch`, XHR, WebSocket, EventSource, `localStorage`, timers and `requestAnimationFrame` are all there, on each platform's own network stack.
-- 🪶 **Small.** One process and tens of megabytes of memory, not a bundled Chromium.
 
 ## 🏁 Get started
 
