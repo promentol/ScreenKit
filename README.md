@@ -215,17 +215,29 @@ ports installer that runs on [40+ Linux handhelds](https://portmaster.games/inst
 | **UnofficialOS** | 📋 | PortMaster |
 | **TheRA** | 📋 | PortMaster |
 | **TrimUI** firmware (Brick, Smart Pro) | 📋 | PortMaster |
+| **[SteamOS](https://store.steampowered.com/steamos)** | 🔍 | Valve's Arch-based OS (Steam Deck, Legion Go S); native Linux apps |
 | **[Bazzite](https://bazzite.gg)** | 🔍 | Fedora-based; native Linux apps |
+| **[CachyOS](https://cachyos.org)** (Handheld Edition) | 🔍 | Arch-based; native Linux apps |
+| **PlaytronOS** | 🔍 | Fedora-based OS for handheld PCs; native Linux apps |
+| **SteamFork** | 🔍 | SteamOS-derived, for handheld PCs; native Linux apps |
+| **[Garuda Linux](https://garudalinux.org)** (Gaming) | 🔍 | Arch-based; native Linux apps |
+| **Drauger OS** | 🔍 | Ubuntu-based gaming distribution; native Linux apps |
+| **Regata OS** | 🔍 | openSUSE-based gaming distribution; native Linux apps |
 | **[ChimeraOS](https://chimeraos.org)** | 🔍 | Arch-based; native Linux apps |
 | **[Nobara](https://nobaraproject.org)** | 🔍 | Fedora-based; native Linux apps |
 | **[RetroPie](https://retropie.org.uk)** | 🔍 | Runs on Raspberry Pi OS, so native Linux apps run beside it |
+| **Raspberry Pi OS** | 🔍 | Debian-based; the base RetroPie runs on |
 | **REG-Linux** | 🔍 | Batocera-derived; native ports |
 | **dArkOS** | 🔍 | ArkOS successor; PortMaster support not confirmed |
 | **CrossMix-OS** | 🔍 | TrimUI Smart Pro; PortMaster support not confirmed |
 | **spruceOS** | 🔍 | Miyoo A30 / Flip; PortMaster support not confirmed |
+| **NextUI** | 🔍 | TrimUI Brick and Smart Pro; native apps as paks |
 
 **Not supported:** [Lakka](https://www.lakka.tv) and [Recalbox](https://www.recalbox.com). They run
 emulator cores, not native Linux apps.
+
+Any other desktop distribution (Ubuntu, Debian, Fedora, Arch and the rest) is covered by the Linux
+desktop host under **Desktop** below.
 
 ### Game consoles
 
