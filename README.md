@@ -225,6 +225,7 @@ emulator cores, not native Linux apps.
 | **PlayStation 5** | 🔒 | Private: [contact us](https://github.com/promentol) |
 | **Xbox Series X\|S** | 🔒 | Private: [contact us](https://github.com/promentol) |
 | **Nintendo Switch** | 🔒 | Private: [contact us](https://github.com/promentol) |
+| **SHIELD TV** (NVIDIA) | 🚧 | Through Android TV: runs the Android TV host; not yet tested on a SHIELD |
 | **Steam Deck** (Valve) | 🚧 | Through Linux (SteamOS) |
 | **ROG Ally** (ASUS) | 🚧 | Through Windows, or Linux (SteamOS, Bazzite) |
 | **Claw** (MSI) | 🚧 | Through Windows, or Linux (Bazzite) |
