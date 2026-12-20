@@ -1,20 +1,71 @@
 # ScreenKit
 
-**JavaScript for TV sticks, game consoles and Linux gaming handhelds.**
+**Ship your web app to TVs, game consoles and gaming handhelds, as a native app.**
 
-ScreenKit runs an ordinary web build on hardware that has no browser worth shipping on. Build with
-Vite and a WebGL engine you already use. ScreenKit runs the result natively, with no WebView.
-**Hermes** (bytecode ahead of time, interpreted) or **SpiderMonkey** (bytecode ahead of time, then JIT) runs the JavaScript. **WebGL** runs on
-the GPU through SDL3, with ANGLE on Apple. **The platform's own player** handles video.
+You already have a JavaScript app built with Vite, esbuild or webpack. ScreenKit turns it into a
+native app for Apple TV, Android TV, Linux gaming handhelds and the desktop. It has no WebView and no
+browser inside: just your code, running on the GPU.
+
+If you know **Apache Cordova**, **Capacitor** or **Expo**, you already know the idea. ScreenKit
+brings it to screens those tools don't reach.
+
+## ✨ Features
+
+- 🧩 **Add it to the project you have.** `screenkit init` detects Vite, esbuild or webpack and adds a ScreenKit build beside your web build. Your browser build stays untouched.
+- 📦 **One package, every platform.** `screenkit build` produces a single `app.skpkg`, and the same package runs on every target.
+- ⚡ **No native compile, ever.** The runtime is a prebuilt native shell, like Capacitor's. No Xcode project, Gradle file or C++ to maintain.
+- 🔥 **Live reload on a real TV.** `screenkit dev` runs your own dev server, with your bundler's HMR, on a TV or in a desktop window.
+- 📱 **ScreenKit Go**, in the spirit of Expo Go. Install it on the TV once; it finds your dev server on the LAN, and the remote's Menu key opens a dev menu.
+- 🚀 **Fast start-up.** JavaScript is compiled to bytecode at build time, so the device never parses source. **Hermes** interprets that bytecode, and **SpiderMonkey** JIT-compiles the hot code where the platform allows it.
+- 🎮 **WebGL on the metal.** WebGL and WebGL2 run on the GPU through SDL3, with ANGLE on Apple. Lightning, Blits, PixiJS and Phaser run as they are.
+- 🎬 **Real video, with DRM.** `<video>` plays through AVPlayer, ExoPlayer or libvlc, with FairPlay and Widevine. A Shaka Player–compatible API is included.
+- 🌐 **The web APIs you use.** `fetch`, XHR, WebSocket, EventSource, `localStorage`, timers and `requestAnimationFrame` are all there, on each platform's own network stack.
+- 🪶 **Small.** One process and tens of megabytes of memory, not a bundled Chromium.
+
+## 🏁 Get started
+
+**1. Add ScreenKit to your existing project.** It works with Vite, esbuild and webpack.
 
 ```sh
-npx screenkit init      # add ScreenKit to the Vite / Lightning / Phaser project you already have
-npx screenkit dev       # run it live on a TV or a desktop window, with your bundler's HMR
-npx screenkit build     # → app.skpkg, one package for every platform
+cd my-app
+npx screenkit init
 ```
 
-The app never triggers a native compile. The runtime is a prebuilt shell, and your app is a web
-build plus its assets. The model is Capacitor's, not Expo's (see [`Architecture.md`](Architecture.md) §1).
+This writes a ScreenKit config for your bundler and adds `screenkit:*` scripts to `package.json`.
+
+**2. Run it live.** Your dev server and its HMR run in a native window, or on a TV running ScreenKit Go.
+
+```sh
+npx screenkit dev
+```
+
+**3. Build the package.**
+
+```sh
+npx screenkit build        # → app.skpkg
+```
+
+**4. Run it as a native app.**
+
+```sh
+npx screenkit run macos        # a native macOS window
+```
+
+`screenkit run` covers macOS today. For TVs and handhelds, install ScreenKit Go and use
+`screenkit dev`. To install a package on a device, this repository has scripts for its examples:
+`tools/android/android.sh` for Android TV and `tools/batocera/pi.sh` for Batocera.
+
+Something not working? `npx screenkit doctor` checks your app, its bundler and the toolchain.
+
+### How it compares
+
+| | Cordova / Capacitor | Expo | **ScreenKit** |
+|---|---|---|---|
+| Your app | a web app | React Native | **a web app** (Vite / esbuild / webpack) |
+| Runs in | the system WebView | native views | **WebGL, with no WebView** |
+| Targets | phones | phones, and TVs through react-native-tvos | **TVs, consoles, handhelds, desktop** |
+| Per-app native build | yes | yes (prebuild / EAS Build) | **no, a prebuilt runtime** |
+| Dev app on the device | no | Expo Go | **ScreenKit Go** |
 
 ---
 
