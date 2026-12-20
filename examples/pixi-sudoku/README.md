@@ -14,7 +14,10 @@ A complete little TV game in PixiJS 8, played with a remote:
 - **Level complete:** your time and mistakes, then Next level, Levels or Menu.
 - **Sound** through `@pixi/sound` (Web Audio): a click to move, a chime to place, a buzz for a
   mistake, a fanfare to win.
-- **Progress** (solved levels, best times) is kept in `localStorage`.
+- **Progress** is kept in `localStorage`, which ScreenKit persists on the device (`NSUserDefaults` on
+  Apple TV and macOS, the app's private files on Android TV): solved levels, best times, and the game
+  in progress. After a restart the menu offers **Continue** with the board, clock and mistakes as
+  they were. The store is keyed by the package's `id`, `screenkit-example-pixi-sudoku`.
 
 ```sh
 npm install
@@ -46,4 +49,5 @@ VITE_SUDOKU_AUTOPLAY=solve npm run build:screenkit
 ```
 
 Verified 2026-12-20 on macOS: every screen captured, and level 1 solved to the complete screen,
-with a clean log.
+with a clean log. Persistence was checked across four separate launches: a paused game came back as
+Continue, and a solved level came back as "1 of 10 solved" with level 2 next.

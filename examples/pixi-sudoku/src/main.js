@@ -20,18 +20,30 @@ const C = {
 
 // ---- progress ----------------------------------------------------------------
 
+// Kept in localStorage, which ScreenKit persists on the device (NSUserDefaults
+// on Apple TV, the app's private files on Android TV): what is solved, the best
+// times, and the game in progress, so Continue picks up after a restart.
 const STORE = 'screenkit-sudoku-progress'
-function loadProgress() {
+const GAME = 'screenkit-sudoku-game'
+function read(key, fallback) {
   try {
-    return JSON.parse(localStorage.getItem(STORE)) || { solved: {}, best: {} }
+    return JSON.parse(localStorage.getItem(key)) || fallback
   } catch {
-    return { solved: {}, best: {} }
+    return fallback
   }
 }
-const progress = loadProgress()
-function saveProgress() {
-  try { localStorage.setItem(STORE, JSON.stringify(progress)) } catch { /* storage full or absent */ }
+function write(key, value) {
+  try {
+    if (value === null) localStorage.removeItem(key)
+    else localStorage.setItem(key, JSON.stringify(value))
+  } catch (e) {
+    console.warn(`[sudoku] could not save ${key}: ${e && e.message}`)
+  }
 }
+const progress = read(STORE, { solved: {}, best: {} })
+const saveProgress = () => write(STORE, progress)
+// {level, cells, elapsed, mistakes} of an unfinished game, or null.
+const savedGame = () => read(GAME, null)
 const unlocked = (n) => n === 1 || !!progress.solved[n - 1] || !!progress.solved[n]
 const nextUnplayed = () => (LEVELS.find((l) => !progress.solved[l.level]) || LEVELS[LEVELS.length - 1]).level
 const clock = (s) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`
@@ -157,14 +169,19 @@ function play(name) {
     view.addChild(title, sub)
     const solved = Object.keys(progress.solved).length
     const status = text(`${solved} of ${LEVELS.length} levels solved`, 36, C.dim)
-    status.position.set(W / 2, 980)
+    status.position.set(W / 2, 1030)
     view.addChild(status)
-    const list = buttonList(view, [`Play  -  level ${nextUnplayed()}`, 'Levels', 'Quit'], 470, (i) => {
+    const saved = savedGame()
+    const labels = [`Play  -  level ${nextUnplayed()}`, 'Levels', 'Quit']
+    if (saved) labels.unshift(`Continue  -  level ${saved.level}  (${clock(saved.elapsed)})`)
+    const list = buttonList(view, labels, saved ? 410 : 470, (i) => {
       play('chime')
-      if (i === 0) show(gameScreen(nextUnplayed()))
-      else if (i === 1) show(levelsScreen())
+      const choice = labels[i]
+      if (choice.startsWith('Continue')) show(gameScreen(saved.level, saved))
+      else if (choice.startsWith('Play')) show(gameScreen(nextUnplayed()))
+      else if (choice === 'Levels') show(levelsScreen())
       else quit()
-    })
+    }, { width: 700 })
     return {
       view,
       key(key) {
@@ -260,13 +277,18 @@ function play(name) {
 
   // ---- the game ----
 
-  function gameScreen(levelNumber) {
+  function gameScreen(levelNumber, resume = null) {
     const level = LEVELS[levelNumber - 1]
     const givens = [...level.puzzle].map(Number)
     const solution = [...level.solution].map(Number)
-    const cells = givens.slice()
-    let mistakes = 0
-    let elapsed = 0
+    const cells = resume && resume.level === levelNumber ? resume.cells.slice() : givens.slice()
+    let mistakes = resume ? resume.mistakes : 0
+    let elapsed = resume ? resume.elapsed : 0
+    let lastSave = elapsed
+    const saveGame = () => {
+      lastSave = elapsed
+      write(GAME, { level: level.level, cells, elapsed, mistakes })
+    }
     let cursor = givens.indexOf(0)
     let area = 'board'       // 'board' | 'side'
     let sideFocus = 0
@@ -368,11 +390,13 @@ function play(name) {
       }
       draw()
       if (cells.every((v, i) => v === solution[i])) complete()
+      else saveGame()
     }
 
     function complete() {
       done = true
       play('win')
+      write(GAME, null)
       progress.solved[level.level] = true
       if (!progress.best[level.level] || elapsed < progress.best[level.level]) progress.best[level.level] = elapsed
       saveProgress()
@@ -386,10 +410,14 @@ function play(name) {
     }
 
     function pause() {
+      saveGame()
       overlay = modal('Paused', `Level ${level.level}  -  ${clock(elapsed)}`, ['Resume', 'Restart', 'Levels', 'Quit to menu'],
         (choice) => {
           if (choice === 'Resume') closeOverlay()
-          else if (choice === 'Restart') show(gameScreen(level.level))
+          else if (choice === 'Restart') {
+            write(GAME, null)
+            show(gameScreen(level.level))
+          }
           else if (choice === 'Levels') show(levelsScreen(level.level))
           else show(menuScreen())
         }, () => closeOverlay())
@@ -511,6 +539,7 @@ function play(name) {
         area = 'board'
         place(solution[i])
       } else if (label === 'Restart') {
+        write(GAME, null)
         show(gameScreen(level.level))
       } else {
         show(menuScreen())
@@ -524,6 +553,8 @@ function play(name) {
         if (!done && !overlay) {
           elapsed += dt
           timeText.text = clock(elapsed)
+          // The clock too, every ten seconds, so Continue resumes near where it left.
+          if (elapsed - lastSave >= 10) saveGame()
         }
       },
       key(key) {
