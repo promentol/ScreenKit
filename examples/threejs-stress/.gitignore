@@ -1,0 +1,4 @@
+dist-android/
+
+# ScreenKit build output
+app.skpkg.js
