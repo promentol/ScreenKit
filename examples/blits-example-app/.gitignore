@@ -1,0 +1,15 @@
+.DS_Store
+node_modules
+build
+dist
+.env
+tests/backstopjs/bitmaps_test/
+tests/backstopjs/html_report/
+dist-screenkit/
+app.skpkg/
+app.skpkg.js
+
+# ScreenKit: scratch and tool output
+dist-screenkit-spike/
+.turbo/
+.shot-tmp.mjs
