@@ -3,9 +3,9 @@
 **JavaScript for TV sticks, game consoles and Linux gaming handhelds.**
 
 ScreenKit runs an ordinary web build on hardware that has no browser worth shipping on. Build with
-Vite and a WebGL engine you already use. ScreenKit runs the result natively, with no WebView:
-**Hermes** runs the JavaScript, **WebGL** runs on the GPU through SDL3 (ANGLE on Apple), and
-**the platform's own player** handles video.
+Vite and a WebGL engine you already use. ScreenKit runs the result natively, with no WebView.
+**Hermes** (ahead of time) or **SpiderMonkey** (just in time) runs the JavaScript. **WebGL** runs on
+the GPU through SDL3, with ANGLE on Apple. **The platform's own player** handles video.
 
 ```sh
 npx screenkit init      # add ScreenKit to the Vite / Lightning / Phaser project you already have
@@ -44,6 +44,38 @@ HTML5 games on the big screen and on the desktop, played with a gamepad, remote 
 Games get WebGL and WebGL2, a software Canvas2D subset for text and sprites, SDL3 input and audio,
 and `localStorage` for saves. The same package that runs on a TV also runs as a desktop game on
 macOS today, with Linux and Windows to follow (see below).
+
+---
+
+## Two JavaScript engines: ahead of time or just in time
+
+Your JavaScript is never parsed on the device. `screenkit build` compiles it into bytecode on your
+machine, so the device loads that bytecode and starts running it straight away. Which engine runs
+it depends on what the platform allows.
+
+| | **Hermes** (ahead of time) | **SpiderMonkey** (just in time) |
+|---|---|---|
+| Compiled at build time | Hermes bytecode (`app.hbc`) | a SpiderMonkey stencil (`app.stencil`) |
+| On the device | a fast bytecode interpreter, low memory | the bytecode starts, and Firefox's JIT compiles the hot code to machine code |
+| Best for | **platforms that forbid JIT**: Apple TV and the game consoles; also low-memory sticks | **platforms that allow JIT**: Linux gaming OSes and the desktop, where game logic is CPU-heavy |
+| Available on | every target (the default) | Linux today (`SCREENKIT_ENGINE=spidermonkey`); other JIT-capable platforms to follow |
+
+The rule is simple: **if the platform allows JIT, use SpiderMonkey; otherwise use Hermes.** Your app
+doesn't change between them. Both sit behind the same JSI interface, so the DOM shim, WebGL, audio,
+networking and media are identical. One package can carry both bytecodes
+(`screenkit bundle --spidermonkey=eager`).
+
+What this looked like on a Raspberry Pi running Batocera
+([`EMBEDDED_LINUX_EXPERIMENTS.md`](EMBEDDED_LINUX_EXPERIMENTS.md) §11):
+- **Benchmark:** SpiderMonkey's JIT ran Phaser-shaped JavaScript 5 to 10 times faster than the
+  Hermes interpreter.
+- **Startup to a ready `phaser-hello`:**
+  - SpiderMonkey with an eager stencil: 2.2 to 2.6 s
+  - Hermes bytecode: 2.6 to 3.3 s
+  - SpiderMonkey from source: 4.5 s
+
+The cost is memory: about 81 to 85 MB of RSS for SpiderMonkey, against 55 MB for Hermes.
+Frame-rate comparisons are still to be re-measured, because the Pi was throttled.
 
 ---
 
@@ -107,7 +139,8 @@ consoles, [contact us privately](https://github.com/promentol).
 - **ScreenKit Go** is a prebuilt dev app for the TV, in the spirit of Expo Go. Install it once. It
   finds `screenkit dev` servers on your LAN over mDNS and opens a project with the remote. The
   remote's Menu key opens a dev menu with reload, back to the launcher, a performance overlay and logs.
-- **`screenkit build`** produces one `.skpkg`: Hermes bytecode, assets and a versioned manifest. The
+- **`screenkit build`** produces one `.skpkg`: precompiled bytecode (Hermes, plus a SpiderMonkey
+  stencil when asked), assets and a versioned manifest. The
   runtime checks the manifest before it runs anything.
 - **`screenkit doctor`** checks the toolchain and versions.
 
@@ -122,7 +155,7 @@ your app             a web build: Lightning / Blits UI · Pixi · Phaser · any 
 ─────────────────────────────────────────────────────────────────────────────────────────
 runtime/js           DOM shim: elements, events, CSS subset, WebGL object model, fetch…
 ─────────────────────────────────────────────────────────────────────────────────────────
-runtime/core         Hermes · GL · compositor · media · networking · .skpkg loader
+runtime/core         JSI engine (Hermes AOT / SpiderMonkey JIT) · GL · compositor · media · networking · .skpkg loader
   + runtime/dev      development only: dev client, discovery (compiled out of release)
 ─────────────────────────────────────────────────────────────────────────────────────────
 platform hosts       Apple (ObjC++) · Android (Java/JNI) · Linux (C++)
