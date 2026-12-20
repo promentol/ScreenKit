@@ -20,8 +20,8 @@ you're tired of every TV's browser being slower, older or different. ScreenKit r
 or Blits app as a native app with the same code. It ships to Apple TV, where there is no browser at
 all, and to Android TV and Fire TV without a WebView.
 
-> 🤝 **Free onboarding and support.** Do you have a Lightning app (Lightning 3, Blits, or Solid with
-> [`@lightningtv/solid`](https://github.com/lightning-tv/solid)) that you want to launch on Apple TV
+> 🤝 **Free onboarding and support.** Do you have a Lightning app (Lightning 3, Blits, or
+> [Solid TV](https://solidtv.dev)) that you want to launch on Apple TV
 > and Android TV? We'll help you get it there for free, from the first build to the store release.
 > [Get in touch](https://github.com/promentol).
 
