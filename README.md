@@ -47,6 +47,7 @@ ScreenKit runs your game's build as it is, played with a gamepad, remote or keyb
 | [Phaser](https://phaser.io) | ✅ runs, with Web Audio (`examples/phaser-hello`) |
 | [KAPLAY](https://kaplayjs.com) | ✅ runs, with sound (`examples/kaplay-hello`) |
 | [Howler.js](https://howlerjs.com) (sound library) | ✅ runs, Web Audio and `<audio>` (`examples/howler-hello`) |
+| Sudoku, a complete TV game (PixiJS + `@pixi/sound`) | ✅ ten levels, remote-driven menus (`examples/pixi-sudoku`) |
 | [three.js](https://threejs.org) | ✅ runs (`examples/threejs-cube`) |
 | [Construct 3](https://www.construct.net) (HTML5 export) | 📋 planned |
 | Any WebGL / WebGL2 engine | should work if it fits the [environment contract](runtime/js/README.md) |

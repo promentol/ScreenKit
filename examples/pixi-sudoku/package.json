@@ -1,0 +1,28 @@
+{
+  "name": "screenkit-example-pixi-sudoku",
+  "private": true,
+  "version": "0.0.0",
+  "type": "module",
+  "description": "Sudoku for the TV in PixiJS: ten levels, a level list, remote-driven menus, sound.",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "levels": "node scripts/make-levels.mjs",
+    "build:screenkit": "screenkit build",
+    "screenkit:dev": "screenkit dev",
+    "screenkit:build": "screenkit build",
+    "screenkit:run": "screenkit run macos"
+  },
+  "dependencies": {
+    "@pixi/sound": "^6.2.0",
+    "pixi.js": "^8.20.1"
+  },
+  "devDependencies": {
+    "@screenkit/cli": "*",
+    "@screenkit/vite-plugin": "*",
+    "@vitejs/plugin-legacy": "^8.2.3",
+    "terser": "^5.51.2",
+    "vite": "^8.2.2"
+  }
+}

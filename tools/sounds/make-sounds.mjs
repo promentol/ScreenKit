@@ -5,6 +5,9 @@
 //
 //   chime.wav  0.6 s, two bell-like tones (E6 then B6) with a quick decay
 //   music.wav  4 s, a looping eight-note arpeggio over a soft bass
+//   click.wav  a short soft tick, for moving a focus
+//   error.wav  a low two-note buzz
+//   win.wav    a rising four-note fanfare
 import { mkdirSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 
@@ -37,6 +40,32 @@ function chime() {
   return out
 }
 
+function click() {
+  const out = new Float64Array(Math.round(0.05 * RATE))
+  for (let i = 0; i < out.length; i++) {
+    const t = i / RATE
+    out[i] = 0.25 * Math.exp(-t * 90) * Math.sin(2 * Math.PI * 2200 * t)
+  }
+  return out
+}
+
+function error() {
+  const out = new Float64Array(Math.round(0.35 * RATE))
+  for (let i = 0; i < out.length; i++) {
+    const t = i / RATE
+    const f = t < 0.15 ? 220 : 165
+    const env = Math.min(1, i / 60) * Math.exp(-t * 5)
+    out[i] = 0.3 * env * Math.sign(Math.sin(2 * Math.PI * f * t)) * 0.6
+  }
+  return out
+}
+
+function win() {
+  const out = new Float64Array(Math.round(1.4 * RATE))
+  ;[523.3, 659.3, 784.0, 1046.5].forEach((f, k) => bell(out, Math.round(k * 0.16 * RATE), f, k === 3 ? 0.9 : 0.4, 0.3))
+  return out
+}
+
 function music() {
   const out = new Float64Array(4 * RATE)
   const notes = [261.6, 329.6, 392.0, 523.3, 392.0, 329.6, 293.7, 349.2]  // C E G C' G E D F
@@ -54,7 +83,7 @@ if (!dir) {
   process.exit(64)
 }
 mkdirSync(dir, { recursive: true })
-const make = { chime, music }
+const make = { chime, music, click, error, win }
 for (const name of which.length ? which : ['chime', 'music']) {
   writeFileSync(join(dir, `${name}.wav`), wav(make[name]()))
   console.log(`wrote ${join(dir, name + '.wav')}`)
