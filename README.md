@@ -117,18 +117,41 @@ Something not working? `npx screenkit doctor` checks your app, its bundler and t
 
 Your JavaScript is never parsed on the device. `screenkit build` compiles it into bytecode on your
 machine, so the device loads that bytecode and starts running it straight away. What differs is what
-happens after that: Hermes stays an interpreter, while SpiderMonkey compiles hot code to machine
-code as it runs. Neither engine compiles your JavaScript to native code ahead of time.
+happens after that:
+
+- **Hermes** stays an interpreter: no machine code is generated on the device.
+- **SpiderMonkey is a hybrid.** The ahead-of-time half happens at build time, when your code becomes
+  a **stencil**, SpiderMonkey's intermediate bytecode. The just-in-time half happens on the device,
+  where SpiderMonkey's **JIT** compiles the hot code to machine code as it runs.
+
+Neither engine compiles your JavaScript to native machine code ahead of time.
+
+### Which engine should I use?
+
+```mermaid
+flowchart TD
+    A[Does the platform allow JIT?] -->|No| H1["<b>Hermes</b><br/>Apple TV · PlayStation · Nintendo Switch"]
+    A -->|Yes| B{Is it an app or a game?}
+    B -->|App: TV UI, streaming, launcher| H2["<b>Hermes</b><br/>fast start, low memory"]
+    B -->|Game: CPU-heavy logic| S["<b>SpiderMonkey</b><br/>hybrid: stencil built ahead of time,<br/>then JIT on the device"]
+```
+
+- **No JIT allowed:** use **Hermes**. Apple TV, PlayStation and Nintendo Switch forbid generating
+  executable code at run time, so an interpreter is the only option.
+- **JIT allowed, and it's an app:** use **Hermes**. A TV UI spends most of its time waiting for the
+  remote, not computing. What matters there is a quick start and low memory, and those are
+  Hermes' strengths.
+- **JIT allowed, and it's a game:** use **SpiderMonkey**. Its stencil starts as quickly, and its JIT
+  then makes game logic, physics and many sprites run several times faster.
 
 | | **Hermes**: bytecode ahead of time, interpreted | **SpiderMonkey**: bytecode ahead of time, then JIT |
 |---|---|---|
 | Compiled at build time | Hermes bytecode (`app.hbc`) | a SpiderMonkey stencil (`app.stencil`) |
 | On the device | a fast bytecode interpreter; no machine code is generated, low memory | the bytecode starts in an interpreter; hot code moves up to the Baseline JIT, then to the optimizing WarpMonkey JIT |
-| Best for | **platforms that forbid JIT**: Apple TV and the game consoles; also low-memory sticks | **platforms that allow JIT**: Linux gaming OSes and the desktop, where game logic is CPU-heavy |
+| Best for | **apps**, and any platform that forbids JIT: Apple TV, PlayStation, Nintendo Switch | **games** on platforms that allow JIT: Linux gaming OSes and the desktop |
 | Available on | every target (the default) | Linux today (`SCREENKIT_ENGINE=spidermonkey`); other JIT-capable platforms to follow |
 
-The rule is simple: **if the platform allows JIT, use SpiderMonkey; otherwise use Hermes.** Your app
-doesn't change between them. Both sit behind the same JSI interface, so the DOM shim, WebGL, audio,
+Your app doesn't change between engines. Both sit behind the same JSI interface, so the DOM shim, WebGL,
 networking and media are identical. One package can carry both bytecodes
 (`screenkit bundle --spidermonkey=eager`).
 
