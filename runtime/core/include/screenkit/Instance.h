@@ -23,6 +23,7 @@
 #pragma once
 
 #include <cstdint>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <string>
@@ -141,6 +142,15 @@ void terminateInstances(InstanceRegistry& registry);
 /// `ViewportEvents` read this from the main thread. The generation counter is
 /// how the router notices a switch and releases the keys it was holding, the way
 /// it does for a gamepad that disconnects mid-press.
+/// Where the focused `<iframe>` is on screen, for pointer input: its rect in the
+/// parent page's pixels, and the parent page's drawable, which is what the
+/// window shows. `valid` is false for a page with no plane yet.
+struct FocusPlane {
+  bool valid = false;
+  double x = 0, y = 0, width = 0, height = 0;
+  double pageWidth = 0, pageHeight = 0;
+};
+
 class FocusTarget {
  public:
   /// The focused runtime, or null when it is the host's own -- which is what an
@@ -150,10 +160,35 @@ class FocusTarget {
     return runtime_.lock();
   }
 
-  void set(std::shared_ptr<Runtime> runtime) {
+  /// `plane` is where a focused instance is drawn and `giveBack` hands focus
+  /// back to the page that embeds it -- what a press outside the instance does.
+  void set(std::shared_ptr<Runtime> runtime, FocusPlane plane = {}, std::function<void()> giveBack = {}) {
     std::lock_guard<std::mutex> lock(mutex_);
     runtime_ = runtime;
+    plane_ = plane;
+    giveBack_ = std::move(giveBack);
     ++generation_;
+  }
+
+  /// The focused instance moved or resized: no focus change, no generation bump.
+  void setPlane(FocusPlane plane) {
+    std::lock_guard<std::mutex> lock(mutex_);
+    plane_ = plane;
+  }
+
+  FocusPlane plane() const {
+    std::lock_guard<std::mutex> lock(mutex_);
+    return plane_;
+  }
+
+  /// Focus back to the embedding page, if an instance has it. Any thread.
+  void giveBack() {
+    std::function<void()> fn;
+    {
+      std::lock_guard<std::mutex> lock(mutex_);
+      fn = giveBack_;
+    }
+    if (fn) fn();
   }
 
   std::uint64_t generation() const {
@@ -165,6 +200,8 @@ class FocusTarget {
   mutable std::mutex mutex_;
   /// Weak, so a terminated instance cannot be kept alive by having been focused.
   std::weak_ptr<Runtime> runtime_;
+  FocusPlane plane_;
+  std::function<void()> giveBack_;
   std::uint64_t generation_ = 0;
 };
 

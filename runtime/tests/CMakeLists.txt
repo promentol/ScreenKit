@@ -308,6 +308,7 @@ set(SCREENKIT_TEST_CASES
   dom-selector-syntax
   dom-event-propagation
   dom-key-target
+  dom-pointer-events
   dom-window-close
   dom-style-declaration
   dom-canvas-style
@@ -340,6 +341,7 @@ set(SCREENKIT_TEST_CASES
   iframe-child-fails
   iframe-no-compositor
   iframe-input
+  iframe-pointer
   # M6 finish: composited canvases. Every canvas its own GL context and its own
   # layer, composited by the same list an instance's layer goes through -- so
   # the rows that matter are pixel reads out of the page's own framebuffer.

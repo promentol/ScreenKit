@@ -389,6 +389,7 @@ evidence is Phaser's gamepad plugin (`device/Input.js` enables it on `navigator.
 | Events / observers | `Event`, `CustomEvent`, `MutationObserver`, `ResizeObserver`, `IntersectionObserver` | JS |
 | Encoding / binary | `Blob`, `URL`, `webkitURL`, `URLSearchParams`, `atob`, `btoa`, `ImageData` | JS |
 | Gamepads | `navigator.getGamepads`, `Gamepad`, `GamepadButton`, `GamepadEvent`, `GamepadHapticActuator` | JS over `__screenkit.gamepads` (the host's per-frame snapshot, and rumble) |
+| Pointer input | `UIEvent`, `MouseEvent`, `PointerEvent`, `WheelEvent`; `Touch`, `TouchList`, `TouchEvent` and the `ontouch*` handlers where there is a touch screen; `document.elementFromPoint(s)`, `setPointerCapture` | JS over `__screenkitPointer`, which the host calls with SDL's mouse, wheel and finger events (`InputRouter::handlePointer`); `__screenkit.input.touchPoints()` for `navigator.maxTouchPoints`; a press on an `<iframe>` focuses it and is forwarded through `__screenkit.instances.pointer`, and the router sends a focused instance its pointer in its own coordinates (`FocusPlane`) |
 | Loading | `XMLHttpRequest`, `fetch`, `Response` | JS over `__screenkit.readFile` (package) and `__screenkit.net` (network) |
 | Images | `createImageBitmap`, `ImageBitmap`, `Image`, `HTMLImageElement` | JS over `__screenkit.imageInfo` (package) and `__screenkit.net.decodeImage` (bytes in memory, off the JS thread) |
 | Fonts | `FontFace`, `document.fonts` | JS |

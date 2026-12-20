@@ -53,7 +53,7 @@ export default defineConfig({
             { label: 'Video', slug: 'guides/video' },
             { label: 'Embedding apps with <iframe>', slug: 'guides/iframes' },
             { label: 'The CSS subset', slug: 'guides/css' },
-            { label: 'Input: remotes and gamepads', slug: 'guides/input' },
+            { label: 'Input: remotes, gamepads, mouse and touch', slug: 'guides/input' },
             { label: 'Networking', slug: 'guides/networking' },
           ],
         },

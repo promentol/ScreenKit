@@ -69,6 +69,39 @@ struct KeyEvent {
 /// The "back" every platform's remote has -- Android Back, the tvOS Menu
 /// button, a gamepad's B -- as one event. `key` and `code` are the UI Events
 /// names; `keyCode` 8 is the TV convention Lightning and Blits map to back.
+/// A mouse, touch or wheel event on its way to the page (`__screenkitPointer`
+/// in the DOM shim, which maps it into page pixels and fires the DOM's
+/// pointer, mouse, touch and wheel events). Positions are in the window's
+/// coordinates, in points, with the window's size beside them: the shim knows
+/// the drawable and how it is placed in the window, the router does not.
+struct PointerInput {
+  enum class Kind { Mouse, Touch };
+  Kind kind = Kind::Mouse;
+  /// "down", "up", "move", "cancel", "wheel", or "leave" (the mouse left the window).
+  std::string type;
+  /// The DOM pointerId: 1 for the mouse, 2 and up for fingers.
+  int pointerId = 1;
+  bool primary = true;
+  float x = 0, y = 0;
+  float windowWidth = 0, windowHeight = 0;
+  /// The DOM `button` (0 main, 1 middle, 2 secondary, 3 back, 4 forward), -1 for a move.
+  int button = -1;
+  /// The DOM `buttons` mask after the event.
+  unsigned buttons = 0;
+  unsigned modifiers = 0;  // KeyEvent::kShift | kControl | kAlt | kMeta
+  /// A move's distance since the last one; a wheel's scroll, in pixels.
+  float deltaX = 0, deltaY = 0;
+  float pressure = 0;
+  /// 2 for the second press of a double click.
+  int clicks = 0;
+};
+
+/// Queue `input` on `runtime`'s JS thread as a `__screenkitPointer` call, unless
+/// the runtime is paused (then, as for a key, it is dropped). What the router
+/// does for its own targets, and what an embedding page's `<iframe>` binding
+/// does to forward a press into the instance under it.
+void deliverPointerTo(const std::shared_ptr<Runtime>& runtime, const PointerInput& input, bool logInput = false);
+
 KeyEvent backKeyEvent(bool down);
 
 /// Keyboard (and remote-as-keyboard) event -> DOM key. False only for a
@@ -103,8 +136,9 @@ class InputRouter {
   /// The SDL subsystems input needs beyond events: gamepads.
   static SDL_InitFlags requiredSubsystems() { return SDL_INIT_GAMEPAD; }
 
-  /// Handles a keyboard, gamepad-button, gamepad-axis or gamepad hot-plug event.
-  /// Returns true when the event was one of those.
+  /// Handles a keyboard, gamepad-button, gamepad-axis or gamepad hot-plug
+  /// event, or a mouse, wheel or touch event. Returns true when the event was
+  /// one of those.
   bool handleEvent(const SDL_Event& event);
 
   /// Once per frame, before the runtime's frame: polls the gamepads the Gamepad
@@ -141,6 +175,34 @@ class InputRouter {
   /// like a key's, but never dropped for a pause: a connection is a fact the
   /// page needs after it resumes.
   void deliverGamepad(const char* type, const GamepadConnection& connection);
+
+  /// Mouse, wheel and touch: SDL's events turned into PointerInput.
+  bool handlePointer(const SDL_Event& event);
+  /// A task on the focused runtime, dropped while it is paused, as a key is.
+  void deliverPointer(const PointerInput& input);
+  /// Moves are coalesced to one per pointer per frame, as a browser does, and
+  /// sent before any press or release so the order holds.
+  void flushMoves();
+
+  // The mouse move waiting for the frame, and each finger's.
+  bool mouseMovePending_ = false;
+  PointerInput mouseMove_;
+  struct Finger {
+    int pointerId = 0;
+    bool movePending = false;
+    PointerInput move;
+  };
+  std::unordered_map<std::uint64_t, Finger> fingers_;  // by SDL_FingerID
+  int nextPointerId_ = 2;
+  /// Pointer input while an `<iframe>` instance has focus: whether the mouse is
+  /// over it, and whether a press began in it (then it keeps the pointer until
+  /// every button is up, wherever the mouse goes).
+  bool overInstance_ = false;
+  bool pressInInstance_ = false;
+  /// The instance a press outside it gave focus back from: until the page has
+  /// actually taken focus (a task on its thread), its input goes to the page.
+  std::weak_ptr<Runtime> givenBack_;
+  std::uint64_t givenBackGeneration_ = 0;
 
   std::shared_ptr<Runtime> runtime_;
   /// Where focus is, shared with the instance binding that moves it, and the

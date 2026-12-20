@@ -4200,6 +4200,102 @@ void domKeyTarget() {
                        "window 3 true true\nwindow.micro"));
 }
 
+// Mouse, wheel and touch from the host (`__screenkitPointer`, what
+// InputRouter::deliverPointer calls): window points mapped to page pixels --
+// the 320x180 drawable centred and scaled in a 640x480 window -- and the
+// events a browser fires, in its order.
+void domPointerEvents() {
+  auto runtime = domRuntime(320, 180);
+  if (!runtime) return;
+  domEval(runtime,
+      "var surface = document.createElement('canvas'); surface.getContext('webgl');"
+      "document.body.appendChild(surface);"
+      "globalThis.__log = [];"
+      "['pointerover','pointerenter','mouseover','mouseenter','pointermove','mousemove','pointerdown',"
+      " 'mousedown','pointerup','mouseup','click','dblclick','auxclick','contextmenu','wheel',"
+      " 'pointerout','pointerleave','mouseout','mouseleave','touchstart','touchmove','touchend',"
+      " 'touchcancel'].forEach(function (t) {"
+      "  surface.addEventListener(t, function (e) {"
+      "    __log.push(t + (e.clientX !== undefined ? '@' + e.clientX + ',' + e.clientY : '')"
+      "               + (t === 'wheel' ? ' ' + e.deltaY : '')"
+      "               + (e.pointerType ? ' ' + e.pointerType + (e.isPrimary ? '*' : '') : ''));"
+      "  });"
+      "});"
+      "globalThis.send = function (d) {"
+      "  var input = { kind: 'mouse', pointerId: 1, primary: true, x: 0, y: 0, windowWidth: 640,"
+      "                windowHeight: 480, button: -1, buttons: 0, modifiers: 0, deltaX: 0, deltaY: 0,"
+      "                pressure: 0, clicks: 0 };"
+      "  for (var k in d) input[k] = d[k];"
+      "  var step = __screenkitPointer(input); while (step()) {}"
+      "  var out = __log.join(' '); __log = []; return out;"
+      "};"
+      "'ready';");
+
+  // Scale 2, 60 points of letterbox above: (100, 120) is page (50, 30).
+  CHECK_EQ(domEval(runtime, "send({ type: 'move', x: 100, y: 120 });"),
+           std::string("pointerover@50,30 mouse* pointerenter@50,30 mouse* mouseover@50,30 mouseenter@50,30 "
+                       "pointermove@50,30 mouse* mousemove@50,30"));
+  CHECK_EQ(domEval(runtime,
+      "[send({ type: 'down', x: 100, y: 120, button: 0, buttons: 1, clicks: 1 }),"
+      " send({ type: 'up', x: 100, y: 120, button: 0, buttons: 0, clicks: 1 })].join(' | ');"),
+      std::string("pointerdown@50,30 mouse* mousedown@50,30 | pointerup@50,30 mouse* mouseup@50,30 "
+                  "click@50,30 mouse*"));
+  // The second press of a double click; the secondary button's auxclick and contextmenu.
+  CHECK_EQ(domEval(runtime,
+      "send({ type: 'down', x: 100, y: 120, button: 0, buttons: 1, clicks: 2 });"
+      "send({ type: 'up', x: 100, y: 120, button: 0, buttons: 0, clicks: 2 }).split(' ').slice(-2).join(' ');"),
+      std::string("mouse* dblclick@50,30"));
+  CHECK_EQ(domEval(runtime,
+      "send({ type: 'down', x: 100, y: 120, button: 2, buttons: 2, clicks: 1 });"
+      "send({ type: 'up', x: 100, y: 120, button: 2, buttons: 0, clicks: 1 });"),
+      std::string("pointerup@50,30 mouse* mouseup@50,30 auxclick@50,30 mouse* contextmenu@50,30 mouse*"));
+  // A cancelled pointerdown suppresses that press's mouse events, not its click.
+  CHECK_EQ(domEval(runtime,
+      "var stop = function (e) { e.preventDefault(); };"
+      "surface.addEventListener('pointerdown', stop);"
+      "var out = send({ type: 'down', x: 100, y: 120, button: 0, buttons: 1, clicks: 1 }) + ' | ' +"
+      "          send({ type: 'up', x: 100, y: 120, button: 0, buttons: 0, clicks: 1 });"
+      "surface.removeEventListener('pointerdown', stop); out;"),
+      std::string("pointerdown@50,30 mouse* | pointerup@50,30 mouse* click@50,30 mouse*"));
+  CHECK_EQ(domEval(runtime, "send({ type: 'wheel', x: 100, y: 120, deltaY: 100 });"),
+           std::string("wheel@50,30 100"));
+  // Leaving the window, then coming back.
+  CHECK_EQ(domEval(runtime, "send({ type: 'leave', x: -1, y: -1 }) + ' | ' + send({ type: 'move', x: 100, y: 120 });"),
+           std::string("pointerout@-0.5,-30.5 mouse* pointerleave@-0.5,-30.5 mouse* mouseout@-0.5,-30.5 "
+                       "mouseleave@-0.5,-30.5 | pointerover@50,30 mouse* pointerenter@50,30 mouse* "
+                       "mouseover@50,30 mouseenter@50,30 pointermove@50,30 mouse* mousemove@50,30"));
+
+  // A tap: pointer and touch events, then the mouse events and click a mouse page waits for.
+  CHECK_EQ(domEval(runtime,
+      "[send({ kind: 'touch', pointerId: 2, type: 'down', x: 200, y: 160, button: 0, buttons: 1 }),"
+      " send({ kind: 'touch', pointerId: 2, type: 'up', x: 200, y: 160, button: 0, buttons: 0 })].join(' | ');"),
+      std::string("pointerover@100,50 touch* pointerenter@100,50 touch* pointerdown@100,50 touch* touchstart | "
+                  "pointerup@100,50 touch* pointerout@100,50 touch* pointerleave@100,50 touch* touchend "
+                  "mousemove@100,50 mousedown@100,50 mouseup@100,50 click@100,50 touch*"));
+  // A cancelled touchstart, or a drag, is no tap.
+  CHECK_EQ(domEval(runtime,
+      "var cancel = function (e) { e.preventDefault(); };"
+      "surface.addEventListener('touchstart', cancel);"
+      "send({ kind: 'touch', pointerId: 2, type: 'down', x: 200, y: 160, button: 0, buttons: 1 });"
+      "var out = send({ kind: 'touch', pointerId: 2, type: 'up', x: 200, y: 160 });"
+      "surface.removeEventListener('touchstart', cancel);"
+      "send({ kind: 'touch', pointerId: 3, type: 'down', x: 200, y: 160, button: 0, buttons: 1 });"
+      "send({ kind: 'touch', pointerId: 3, type: 'move', x: 260, y: 160, buttons: 1 });"
+      "out + ' | ' + send({ kind: 'touch', pointerId: 3, type: 'up', x: 260, y: 160 });"),
+      std::string("pointerup@100,50 touch* pointerout@100,50 touch* pointerleave@100,50 touch* touchend | "
+                  "pointerup@130,50 touch* pointerout@130,50 touch* pointerleave@130,50 touch* touchend"));
+
+  // The classes, hit testing, capture, and no touch screen advertised here.
+  CHECK_EQ(domEval(runtime,
+      "var e = new PointerEvent('pointerdown', { pointerId: 5, pointerType: 'pen', clientX: 3, buttons: 1 });"
+      "[e instanceof MouseEvent, e instanceof UIEvent, e.pointerId, e.pointerType, e.x, e.buttons,"
+      " new WheelEvent('wheel', { deltaY: 3 }).deltaY, WheelEvent.DOM_DELTA_LINE,"
+      " document.elementFromPoint(10, 10) === surface, document.elementFromPoint(400, 10) === document.body,"
+      " typeof surface.setPointerCapture, navigator.maxTouchPoints, 'ontouchstart' in window,"
+      " typeof TouchEvent].join(',');"),
+      std::string("true,true,5,pen,3,1,3,1,true,true,function,0,false,undefined"));
+}
+
 // window.close(): how a page asks the host to leave, and the only thing that
 // does. Back arrives as a key and nothing more -- exiting on an unhandled Back
 // would exit on an overlay that closed without preventDefault(), on a page that
@@ -9567,6 +9663,89 @@ void iframeInput() {
   CHECK_EQ(domEval(host.runtime, "__pageKeys.join(',');"), std::string("ArrowUp,ArrowLeft"));
 }
 
+// --- matrix row: pointer input reaches the <iframe> on screen ---------------------------
+// A press on the iframe focuses it and is forwarded into it, in its own
+// coordinates; from then the router sends it the pointer directly; a press
+// outside hands focus back and the page hears it. Through the shipping router,
+// with real SDL mouse events on a hidden window twice the page's size, so the
+// window-to-page and page-to-instance mappings are both in the path.
+void iframePointer() {
+  if (!SDL_InitSubSystem(SDL_INIT_VIDEO)) {
+    test::skip(std::string("no window server: ") + SDL_GetError());
+    return;
+  }
+  SDL_Window* window = SDL_CreateWindow("iframe-pointer", 640, 360, SDL_WINDOW_HIDDEN);
+  if (window == nullptr) {
+    test::skip(std::string("no window: ") + SDL_GetError());
+    SDL_QuitSubSystem(SDL_INIT_VIDEO);
+    return;
+  }
+  const SDL_WindowID windowId = SDL_GetWindowID(window);
+  {
+    IframeHost host = iframeHost();
+    if (!host || !iframePrelude(host)) {
+      SDL_DestroyWindow(window);
+      SDL_QuitSubSystem(SDL_INIT_VIDEO);
+      return;
+    }
+    domEval(host.runtime,
+            "globalThis.__pagePointers = [];"
+            "window.addEventListener('pointerdown', function (e) {"
+            "  __pagePointers.push(Math.round(e.clientX) + ',' + Math.round(e.clientY)); });"
+            "globalThis.f = embed({ css: 'position: absolute; left: 40px; top: 20px; width: 160px; height: 90px' });"
+            "'embedded';");
+    CHECK(pumpTree(host, "said('ready') !== null"));
+    tickTree(host, 4);
+
+    screenkit::InputRouter router(host.runtime);
+    router.setFocusTarget(screenkit::focusTarget(*host.instances));
+    const auto mouse = [&](bool down, float x, float y) {
+      SDL_Event e{};
+      e.type = down ? SDL_EVENT_MOUSE_BUTTON_DOWN : SDL_EVENT_MOUSE_BUTTON_UP;
+      e.button.windowID = windowId;
+      e.button.which = 1;
+      e.button.button = SDL_BUTTON_LEFT;
+      e.button.down = down;
+      e.button.clicks = 1;
+      e.button.x = x;
+      e.button.y = y;
+      CHECK(router.handleEvent(e));
+    };
+
+    // Window (100, 60) is page (50, 30): inside the iframe at (40, 20), so the
+    // press focuses it -- the launcher freezes -- and reaches it at (10, 10).
+    mouse(true, 100, 60);
+    double tick = 0;
+    const auto frozenBy = std::chrono::steady_clock::now() + std::chrono::seconds(10);
+    while (!host.runtime->paused() && std::chrono::steady_clock::now() < frozenBy) {
+      tickTree(host, tick);
+      hostWait(2);
+    }
+    CHECK(host.runtime->paused());
+    router.tick(SDL_GetTicksNS());
+    // The release goes to the focused instance directly, through its plane.
+    mouse(false, 100, 60);
+    tickTree(host, 10);
+
+    // A press outside -- page (250, 150) -- hands focus back; the page hears it.
+    mouse(true, 500, 300);
+    mouse(false, 500, 300);
+    const auto thawedBy = std::chrono::steady_clock::now() + std::chrono::seconds(20);
+    while (host.runtime->paused() && std::chrono::steady_clock::now() < thawedBy) {
+      tickTree(host, tick);
+      hostWait(2);
+    }
+    CHECK(!host.runtime->paused());
+    CHECK(pumpTree(host, "said('pointer') !== null && said('pointer').pointer.indexOf('click') >= 0"));
+    CHECK_EQ(domEval(host.runtime, "said('pointer').pointer;"),
+             std::string("pointerdown@10,10 pointerup@10,10 click@10,10"));
+    CHECK(pumpTree(host, "__pagePointers.length > 0"));
+    CHECK_EQ(domEval(host.runtime, "__pagePointers.join(' ');"), std::string("250,150"));
+  }
+  SDL_DestroyWindow(window);
+  SDL_QuitSubSystem(SDL_INIT_VIDEO);
+}
+
 // ============================================================================
 // Composited canvases (spec-m6-composited-canvases.md, Architecture.md 3.1)
 //
@@ -11229,6 +11408,7 @@ const std::map<std::string, std::function<void()>>& cases() {
       {"dom-selector-syntax", domSelectorSyntax},
       {"dom-event-propagation", domEventPropagation},
       {"dom-key-target", domKeyTarget},
+      {"dom-pointer-events", domPointerEvents},
       {"dom-window-close", domWindowClose},
       {"dom-style-declaration", domStyleDeclaration},
       {"dom-canvas-style", domCanvasStyle},
@@ -11293,6 +11473,7 @@ const std::map<std::string, std::function<void()>>& cases() {
       {"iframe-child-fails", iframeChildFails},
       {"iframe-no-compositor", iframeNoCompositor},
       {"iframe-input", iframeInput},
+      {"iframe-pointer", iframePointer},
       {"canvas-isolation", canvasIsolation},
       {"canvas-placed", canvasPlaced},
       {"canvas-composite", canvasComposite},

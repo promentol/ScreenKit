@@ -4,11 +4,15 @@
 #include <screenkit/Instance.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cstdlib>
 #include <utility>
 
 #include <SDL3/SDL_hints.h>
 #include <SDL3/SDL_keyboard.h>
+#include <SDL3/SDL_mouse.h>
+#include <SDL3/SDL_touch.h>
+#include <SDL3/SDL_video.h>
 #include <SDL3/SDL_platform_defines.h>
 #include <SDL3/SDL_timer.h>
 
@@ -320,6 +324,11 @@ InputRouter::~InputRouter() {
 
 void InputRouter::configureHints() {
   SDL_SetHint(SDL_HINT_TV_REMOTE_AS_JOYSTICK, "0");
+  // Touch and mouse stay what they are: the DOM shim makes the mouse events a
+  // tap implies itself, after the touch events, as a browser does. SDL's own
+  // synthesis would deliver every tap twice.
+  SDL_SetHint(SDL_HINT_TOUCH_MOUSE_EVENTS, "0");
+  SDL_SetHint(SDL_HINT_MOUSE_TOUCH_EVENTS, "0");
 }
 
 bool InputRouter::handleEvent(const SDL_Event& event) {
@@ -396,8 +405,305 @@ bool InputRouter::handleEvent(const SDL_Event& event) {
       return true;
 
     default:
+      return handlePointer(event);
+  }
+}
+
+// ---- mouse, wheel and touch ------------------------------------------------------
+
+namespace {
+
+unsigned modifierState() {
+  const SDL_Keymod mod = SDL_GetModState();
+  unsigned out = 0;
+  if (mod & SDL_KMOD_SHIFT) out |= KeyEvent::kShift;
+  if (mod & SDL_KMOD_CTRL) out |= KeyEvent::kControl;
+  if (mod & SDL_KMOD_ALT) out |= KeyEvent::kAlt;
+  if (mod & SDL_KMOD_GUI) out |= KeyEvent::kMeta;
+  return out;
+}
+
+/// SDL's button number as the DOM's `button`: left 0, middle 1, right 2, back 3, forward 4.
+int domButton(Uint8 button) {
+  switch (button) {
+    case SDL_BUTTON_LEFT: return 0;
+    case SDL_BUTTON_MIDDLE: return 1;
+    case SDL_BUTTON_RIGHT: return 2;
+    case SDL_BUTTON_X1: return 3;
+    case SDL_BUTTON_X2: return 4;
+    default: return -1;
+  }
+}
+
+/// SDL's held-buttons mask as the DOM's `buttons`: left 1, right 2, middle 4, back 8, forward 16.
+unsigned domButtons(SDL_MouseButtonFlags state) {
+  unsigned out = 0;
+  if (state & SDL_BUTTON_LMASK) out |= 1;
+  if (state & SDL_BUTTON_RMASK) out |= 2;
+  if (state & SDL_BUTTON_MMASK) out |= 4;
+  if (state & SDL_BUTTON_X1MASK) out |= 8;
+  if (state & SDL_BUTTON_X2MASK) out |= 16;
+  return out;
+}
+
+bool windowSize(SDL_WindowID id, float& width, float& height) {
+  SDL_Window* window = SDL_GetWindowFromID(id);
+  int w = 0, h = 0;
+  if (window == nullptr || !SDL_GetWindowSize(window, &w, &h) || w <= 0 || h <= 0) return false;
+  width = static_cast<float>(w);
+  height = static_cast<float>(h);
+  return true;
+}
+
+}  // namespace
+
+bool InputRouter::handlePointer(const SDL_Event& event) {
+  switch (event.type) {
+    case SDL_EVENT_MOUSE_MOTION: {
+      // A touch SDL turned into the mouse anyway: the finger events carry it.
+      if (event.motion.which == SDL_TOUCH_MOUSEID) return true;
+      PointerInput move;
+      if (!windowSize(event.motion.windowID, move.windowWidth, move.windowHeight)) return true;
+      move.type = "move";
+      move.x = event.motion.x;
+      move.y = event.motion.y;
+      move.buttons = domButtons(event.motion.state);
+      move.modifiers = modifierState();
+      // Several moves in one frame add up to one, as a browser coalesces them.
+      move.deltaX = (mouseMovePending_ ? mouseMove_.deltaX : 0) + event.motion.xrel;
+      move.deltaY = (mouseMovePending_ ? mouseMove_.deltaY : 0) + event.motion.yrel;
+      mouseMove_ = move;
+      mouseMovePending_ = true;
+      return true;
+    }
+    case SDL_EVENT_MOUSE_BUTTON_DOWN:
+    case SDL_EVENT_MOUSE_BUTTON_UP: {
+      if (event.button.which == SDL_TOUCH_MOUSEID) return true;
+      PointerInput press;
+      if (!windowSize(event.button.windowID, press.windowWidth, press.windowHeight)) return true;
+      press.button = domButton(event.button.button);
+      if (press.button < 0) return true;
+      flushMoves();
+      press.type = event.button.down ? "down" : "up";
+      press.x = event.button.x;
+      press.y = event.button.y;
+      press.buttons = domButtons(SDL_GetMouseState(nullptr, nullptr));
+      press.modifiers = modifierState();
+      press.clicks = event.button.clicks;
+      press.pressure = event.button.down ? 0.5f : 0.0f;
+      deliverPointer(press);
+      return true;
+    }
+    case SDL_EVENT_MOUSE_WHEEL: {
+      if (event.wheel.which == SDL_TOUCH_MOUSEID) return true;
+      PointerInput wheel;
+      if (!windowSize(event.wheel.windowID, wheel.windowWidth, wheel.windowHeight)) return true;
+      flushMoves();
+      wheel.type = "wheel";
+      wheel.x = event.wheel.mouse_x;
+      wheel.y = event.wheel.mouse_y;
+      // SDL's y is positive away from the user; the DOM's deltaY is positive
+      // scrolling down. A notch is 100 pixels, as Chromium makes it.
+      const float flip = event.wheel.direction == SDL_MOUSEWHEEL_FLIPPED ? -1.0f : 1.0f;
+      // Rounded to a thousandth: a trackpad's float steps otherwise arrive as -30.000001907.
+      wheel.deltaX = std::round(event.wheel.x * flip * 100000.0f) / 1000.0f;
+      wheel.deltaY = std::round(-event.wheel.y * flip * 100000.0f) / 1000.0f;
+      wheel.buttons = domButtons(SDL_GetMouseState(nullptr, nullptr));
+      wheel.modifiers = modifierState();
+      deliverPointer(wheel);
+      return true;
+    }
+    case SDL_EVENT_WINDOW_MOUSE_LEAVE: {
+      // The pointer left the window: the page hears pointerout and mouseout,
+      // and the next move into it pointerover again. Not consumed, so a host
+      // that watches window events still sees it.
+      PointerInput leave;
+      if (!windowSize(event.window.windowID, leave.windowWidth, leave.windowHeight)) return false;
+      flushMoves();
+      leave.type = "leave";
+      leave.x = -1;
+      leave.y = -1;
+      leave.modifiers = modifierState();
+      deliverPointer(leave);
+      return false;
+    }
+    case SDL_EVENT_FINGER_DOWN:
+    case SDL_EVENT_FINGER_MOTION:
+    case SDL_EVENT_FINGER_UP:
+    case SDL_EVENT_FINGER_CANCELED: {
+      // A trackpad is not a touch screen: its fingers already move the mouse.
+      if (SDL_GetTouchDeviceType(event.tfinger.touchID) != SDL_TOUCH_DEVICE_DIRECT) return true;
+      PointerInput touch;
+      touch.kind = PointerInput::Kind::Touch;
+      if (!windowSize(event.tfinger.windowID, touch.windowWidth, touch.windowHeight)) return true;
+      // SDL's finger positions are 0..1 across the window.
+      touch.x = event.tfinger.x * touch.windowWidth;
+      touch.y = event.tfinger.y * touch.windowHeight;
+      touch.pressure = event.tfinger.pressure;
+      touch.modifiers = modifierState();
+      const std::uint64_t key = static_cast<std::uint64_t>(event.tfinger.fingerID);
+      if (event.type == SDL_EVENT_FINGER_DOWN) {
+        flushMoves();
+        Finger finger;
+        finger.pointerId = nextPointerId_++;
+        touch.primary = fingers_.empty();
+        fingers_[key] = finger;
+        touch.pointerId = finger.pointerId;
+        touch.type = "down";
+        touch.button = 0;
+        touch.buttons = 1;
+        deliverPointer(touch);
+        return true;
+      }
+      auto it = fingers_.find(key);
+      if (it == fingers_.end()) return true;
+      touch.pointerId = it->second.pointerId;
+      if (event.type == SDL_EVENT_FINGER_MOTION) {
+        touch.type = "move";
+        touch.buttons = 1;
+        it->second.move = touch;
+        it->second.movePending = true;
+        return true;
+      }
+      flushMoves();
+      touch.type = event.type == SDL_EVENT_FINGER_UP ? "up" : "cancel";
+      touch.button = 0;
+      touch.buttons = 0;
+      touch.pressure = 0;
+      fingers_.erase(it);
+      deliverPointer(touch);
+      if (fingers_.empty()) nextPointerId_ = 2;
+      return true;
+    }
+    default:
       return false;
   }
+}
+
+void InputRouter::flushMoves() {
+  if (mouseMovePending_) {
+    mouseMovePending_ = false;
+    deliverPointer(mouseMove_);
+  }
+  for (auto& entry : fingers_) {
+    if (!entry.second.movePending) continue;
+    entry.second.movePending = false;
+    deliverPointer(entry.second.move);
+  }
+}
+
+void InputRouter::deliverPointer(const PointerInput& input) {
+  // This page, or the <iframe> instance that has focus. While the page has it,
+  // its shim does the routing: it finds the instance under a press, focuses it
+  // and forwards the press (`__screenkit.instances.pointer`). Once an instance
+  // has focus the page is frozen, so it is routed here, in the instance's own
+  // coordinates.
+  std::shared_ptr<Runtime> child = focus_ ? focus_->current() : nullptr;
+  // Focus is on its way back to the page, until the focus target changes.
+  if (focus_ && focus_->generation() != givenBackGeneration_) givenBack_.reset();
+  if (child && child == givenBack_.lock()) child = nullptr;
+  if (!child) {
+    overInstance_ = false;
+    pressInInstance_ = false;
+    deliverPointerTo(runtime_, input, logInput_);
+    return;
+  }
+  const FocusPlane plane = focus_->plane();
+  if (!plane.valid || !(plane.pageWidth > 0 && plane.pageHeight > 0) || plane.width <= 0 || plane.height <= 0) {
+    deliverPointerTo(child, input, logInput_);
+    return;
+  }
+  // The instance's rect in the window: the page is centred and scaled in the
+  // window with its aspect kept, as the present places it.
+  const double scale = std::min(input.windowWidth / plane.pageWidth, input.windowHeight / plane.pageHeight);
+  const double left = (input.windowWidth - plane.pageWidth * scale) / 2 + plane.x * scale;
+  const double top = (input.windowHeight - plane.pageHeight * scale) / 2 + plane.y * scale;
+  const double width = plane.width * scale, height = plane.height * scale;
+  const bool inside = input.type != "leave" && input.x >= left && input.x < left + width && input.y >= top &&
+                      input.y < top + height;
+
+  PointerInput local = input;
+  local.x = static_cast<float>(input.x - left);
+  local.y = static_cast<float>(input.y - top);
+  local.windowWidth = static_cast<float>(width);
+  local.windowHeight = static_cast<float>(height);
+  if (input.type == "leave") {
+    local.x = -1;
+    local.y = -1;
+  }
+
+  const bool touch = input.kind == PointerInput::Kind::Touch;
+  if (input.type == "down" && !inside && !(pressInInstance_ && !touch)) {
+    // A press outside the focused instance: focus goes back to the page that
+    // embeds it, which then hears the press -- and may route it to another.
+    overInstance_ = false;
+    if (logInput_) log(LogLevel::Log, kTag, "pointer pressed outside the focused <iframe>: focus returns to the page");
+    givenBack_ = child;
+    givenBackGeneration_ = focus_->generation();
+    focus_->giveBack();
+    deliverPointerTo(runtime_, input, logInput_);
+    return;
+  }
+  if (input.type == "down") pressInInstance_ = true;
+  if ((input.type == "up" || input.type == "cancel") && input.buttons == 0) pressInInstance_ = false;
+
+  // A move outside, with nothing pressed: the instance hears the mouse leave,
+  // once; the page, frozen, hears nothing.
+  if (!inside && !pressInInstance_ && !touch && input.type != "up") {
+    if (overInstance_) {
+      PointerInput leave = local;
+      leave.type = "leave";
+      deliverPointerTo(child, leave, logInput_);
+      overInstance_ = false;
+    }
+    return;
+  }
+  overInstance_ = inside;
+  deliverPointerTo(child, local, logInput_);
+}
+
+void deliverPointerTo(const std::shared_ptr<Runtime>& runtime, const PointerInput& input, bool logInput) {
+  const bool touch = input.kind == PointerInput::Kind::Touch;
+  if (logInput && input.type != "move") {
+    log(LogLevel::Log, kTag,
+        std::string(touch ? "touch " : "mouse ") + input.type + " " + std::to_string(input.pointerId) + " at " +
+            std::to_string(static_cast<int>(input.x)) + "," + std::to_string(static_cast<int>(input.y)));
+  }
+  // As for a key: a paused runtime gets no input, and a press queued just
+  // before a pause is dropped by the task itself.
+  if (!runtime || runtime->paused()) return;
+  std::shared_ptr<JsExecutor> executor = runtime->executor();
+  if (!executor) return;
+  const std::uint64_t epoch = executor->pauseEpoch();
+  std::weak_ptr<JsExecutor> weakExecutor = executor;
+  executor->invokeAsync([input, touch, weakExecutor, epoch](jsi::Runtime& rt) {
+    auto executor = weakExecutor.lock();
+    if (!executor || executor->pauseEpoch() != epoch) return;
+    jsi::Value hook = rt.global().getProperty(rt, "__screenkitPointer");
+    if (!hook.isObject() || !hook.getObject(rt).isFunction(rt)) return;
+    try {
+      jsi::Object detail(rt);
+      detail.setProperty(rt, "kind", jsi::String::createFromAscii(rt, touch ? "touch" : "mouse"));
+      detail.setProperty(rt, "type", jsi::String::createFromAscii(rt, input.type));
+      detail.setProperty(rt, "pointerId", jsi::Value(input.pointerId));
+      detail.setProperty(rt, "primary", jsi::Value(input.primary));
+      detail.setProperty(rt, "x", jsi::Value(static_cast<double>(input.x)));
+      detail.setProperty(rt, "y", jsi::Value(static_cast<double>(input.y)));
+      detail.setProperty(rt, "windowWidth", jsi::Value(static_cast<double>(input.windowWidth)));
+      detail.setProperty(rt, "windowHeight", jsi::Value(static_cast<double>(input.windowHeight)));
+      detail.setProperty(rt, "button", jsi::Value(input.button));
+      detail.setProperty(rt, "buttons", jsi::Value(static_cast<double>(input.buttons)));
+      detail.setProperty(rt, "modifiers", jsi::Value(static_cast<double>(input.modifiers)));
+      detail.setProperty(rt, "deltaX", jsi::Value(static_cast<double>(input.deltaX)));
+      detail.setProperty(rt, "deltaY", jsi::Value(static_cast<double>(input.deltaY)));
+      detail.setProperty(rt, "pressure", jsi::Value(static_cast<double>(input.pressure)));
+      detail.setProperty(rt, "clicks", jsi::Value(input.clicks));
+      jsi::Value stepper = hook.getObject(rt).getFunction(rt).call(rt, {jsi::Value(rt, detail)});
+      runUserAgentDispatch(*executor, rt, stepper);
+    } catch (const jsi::JSIException& e) {
+      log(LogLevel::Error, kTag, std::string("pointer event failed: ") + e.what());
+    }
+  });
 }
 
 void InputRouter::handleAxis(const SDL_GamepadAxisEvent& event) {
@@ -495,6 +801,8 @@ void InputRouter::tick(std::uint64_t nowNs) {
   // pause: the state is a fact, and a resumed page reads it current.
   GamepadRegistry::shared().poll();
   gamepadsClaimed();
+  // The frame's coalesced pointer moves, before the frame that draws them.
+  flushMoves();
 
   // A paused runtime gets no input, repeats included. Pushing the deadline
   // along, rather than leaving it, keeps a resume from firing a stale repeat

@@ -8672,14 +8672,20 @@
     var layer = layerOf(state.node);
     var opacity = layer.opacity && !layer.opacity.global ? layer.opacity.opacity : 1;
     var last = state.plane;
+    // The page's own size goes with it: the host maps pointer input into a
+    // focused instance through it (FocusPlane).
+    var pageWidth = drawableWidth(), pageHeight = drawableHeight();
     if (last !== null && last.x === plane.x && last.y === plane.y && last.w === plane.w &&
         last.h === plane.h && last.visible === plane.visible && last.z === plane.z &&
-        last.opacity === opacity) {
+        last.opacity === opacity && last.pageWidth === pageWidth && last.pageHeight === pageHeight) {
       return;
     }
     plane.opacity = opacity;
+    plane.pageWidth = pageWidth;
+    plane.pageHeight = pageHeight;
     state.plane = plane;
-    api.setPlane(state.id, plane.x, plane.y, plane.w, plane.h, plane.visible, plane.z, opacity);
+    api.setPlane(state.id, plane.x, plane.y, plane.w, plane.h, plane.visible, plane.z, opacity,
+                 pageWidth, pageHeight);
   }
 
   function frameLayerChanged(node) {
@@ -9365,6 +9371,556 @@
     });
     event.isTrusted = true;
     return dispatcher(documentNode.activeElement || documentNode, event);
+  };
+
+
+  // -------------------------------------------------------------------------
+  // Pointer input: mouse, wheel and touch, from the host's SDL events
+  // (core/src/input/Input.cpp, InputRouter::handlePointer).
+  //
+  // The host sends each event once, as `__screenkitPointer({kind, type, ...})`
+  // with its position in the window's coordinates and the window's size. Here
+  // that becomes page pixels -- the drawable, placed in the window as the
+  // present places it, centred and scaled with its aspect kept -- and the
+  // events a browser fires for it, in a browser's order:
+  //
+  //   mouse  pointerover/enter + mouseover/enter when the target changes, and
+  //          pointerout/leave + mouseout/leave when it leaves the window,
+  //          pointermove + mousemove, pointerdown + mousedown,
+  //          pointerup + mouseup, then click (dblclick on a second click),
+  //          auxclick, and contextmenu for the secondary button; wheel
+  //   touch  pointerdown + touchstart, pointermove + touchmove, pointerup +
+  //          touchend, pointercancel + touchcancel; a tap then fires the mouse
+  //          events and click a page written for the mouse expects
+  //
+  // A cancelled pointerdown suppresses the mouse events of that press, and a
+  // cancelled touchstart or touchend the tap's, as the specs say.
+  //
+  // No layout engine means no hit testing of ordinary elements: the target is
+  // the topmost canvas that paints under the point (the frame's, or one with a
+  // layer of its own), else <body>. A pointer that pressed on an element keeps
+  // it as the target until released, as touches always do in a browser.
+  // `setPointerCapture` sends a pointer elsewhere. An `<iframe>` under a press
+  // is focused and gets the press in its own coordinates (see frameUnder).
+  // -------------------------------------------------------------------------
+
+  var TOUCH_POINTS = 0;
+  try {
+    var inputIo = global.__screenkit && global.__screenkit.input;
+    if (inputIo && typeof inputIo.touchPoints === 'function') TOUCH_POINTS = inputIo.touchPoints() | 0;
+  } catch (e) { TOUCH_POINTS = 0; }
+  // A device with a touch screen says so the ways libraries look for it.
+  var TOUCH_EVENT_HANDLERS = ['touchstart', 'touchmove', 'touchend', 'touchcancel'];
+  if (TOUCH_POINTS > 0) {
+    global.navigator.maxTouchPoints = TOUCH_POINTS;
+    defineEventHandlers(global, TOUCH_EVENT_HANDLERS);
+    defineEventHandlers(HTMLElement.prototype, TOUCH_EVENT_HANDLERS);
+    defineEventHandlers(Document.prototype, TOUCH_EVENT_HANDLERS);
+  }
+
+  function num(value) { value = +value; return value === value ? value : 0; }
+  function modifierInit(event, init) {
+    event.shiftKey = !!init.shiftKey;
+    event.ctrlKey = !!init.ctrlKey;
+    event.altKey = !!init.altKey;
+    event.metaKey = !!init.metaKey;
+  }
+  function modifierState(name) {
+    return ({ Shift: this.shiftKey, Control: this.ctrlKey, Alt: this.altKey, Meta: this.metaKey })[name] === true;
+  }
+
+  function UIEvent(type, init) {
+    Event.call(this, type, init);
+    init = init || {};
+    this.view = init.view !== undefined ? init.view : null;
+    this.detail = init.detail | 0;
+  }
+  UIEvent.prototype = Object.create(Event.prototype);
+  UIEvent.prototype.constructor = UIEvent;
+  global.UIEvent = UIEvent;
+
+  function MouseEvent(type, init) {
+    UIEvent.call(this, type, init);
+    init = init || {};
+    this.screenX = num(init.screenX);
+    this.screenY = num(init.screenY);
+    this.clientX = num(init.clientX);
+    this.clientY = num(init.clientY);
+    this.pageX = init.pageX !== undefined ? num(init.pageX) : this.clientX;
+    this.pageY = init.pageY !== undefined ? num(init.pageY) : this.clientY;
+    this.offsetX = init.offsetX !== undefined ? num(init.offsetX) : this.clientX;
+    this.offsetY = init.offsetY !== undefined ? num(init.offsetY) : this.clientY;
+    this.x = this.clientX;
+    this.y = this.clientY;
+    this.layerX = this.offsetX;
+    this.layerY = this.offsetY;
+    this.movementX = num(init.movementX);
+    this.movementY = num(init.movementY);
+    this.button = init.button | 0;
+    this.buttons = init.buttons | 0;
+    this.which = this.button + 1;
+    this.relatedTarget = init.relatedTarget || null;
+    modifierInit(this, init);
+  }
+  MouseEvent.prototype = Object.create(UIEvent.prototype);
+  MouseEvent.prototype.constructor = MouseEvent;
+  MouseEvent.prototype.getModifierState = modifierState;
+  global.MouseEvent = MouseEvent;
+
+  function PointerEvent(type, init) {
+    MouseEvent.call(this, type, init);
+    init = init || {};
+    this.pointerId = init.pointerId | 0;
+    this.width = init.width !== undefined ? num(init.width) : 1;
+    this.height = init.height !== undefined ? num(init.height) : 1;
+    this.pressure = num(init.pressure);
+    this.tangentialPressure = num(init.tangentialPressure);
+    this.tiltX = init.tiltX | 0;
+    this.tiltY = init.tiltY | 0;
+    this.twist = init.twist | 0;
+    this.altitudeAngle = init.altitudeAngle !== undefined ? num(init.altitudeAngle) : Math.PI / 2;
+    this.azimuthAngle = num(init.azimuthAngle);
+    this.pointerType = init.pointerType !== undefined ? String(init.pointerType) : '';
+    this.isPrimary = !!init.isPrimary;
+  }
+  PointerEvent.prototype = Object.create(MouseEvent.prototype);
+  PointerEvent.prototype.constructor = PointerEvent;
+  PointerEvent.prototype.getCoalescedEvents = function () { return []; };
+  PointerEvent.prototype.getPredictedEvents = function () { return []; };
+  global.PointerEvent = PointerEvent;
+
+  function WheelEvent(type, init) {
+    MouseEvent.call(this, type, init);
+    init = init || {};
+    this.deltaX = num(init.deltaX);
+    this.deltaY = num(init.deltaY);
+    this.deltaZ = num(init.deltaZ);
+    this.deltaMode = init.deltaMode | 0;
+  }
+  WheelEvent.prototype = Object.create(MouseEvent.prototype);
+  WheelEvent.prototype.constructor = WheelEvent;
+  WheelEvent.DOM_DELTA_PIXEL = 0;
+  WheelEvent.DOM_DELTA_LINE = 1;
+  WheelEvent.DOM_DELTA_PAGE = 2;
+  global.WheelEvent = WheelEvent;
+
+  function Touch(init) {
+    init = init || {};
+    this.identifier = init.identifier | 0;
+    this.target = init.target || null;
+    this.screenX = num(init.screenX);
+    this.screenY = num(init.screenY);
+    this.clientX = num(init.clientX);
+    this.clientY = num(init.clientY);
+    this.pageX = init.pageX !== undefined ? num(init.pageX) : this.clientX;
+    this.pageY = init.pageY !== undefined ? num(init.pageY) : this.clientY;
+    this.radiusX = num(init.radiusX);
+    this.radiusY = num(init.radiusY);
+    this.rotationAngle = num(init.rotationAngle);
+    this.force = num(init.force);
+  }
+  function TouchList() { throw new TypeError("Failed to construct 'TouchList': Illegal constructor"); }
+  TouchList.prototype.item = function (index) { return this[index] !== undefined ? this[index] : null; };
+  function touchList(touches) {
+    var list = Object.create(TouchList.prototype);
+    for (var i = 0; i < touches.length; i++) list[i] = touches[i];
+    Object.defineProperty(list, 'length', { value: touches.length });
+    return list;
+  }
+  function TouchEvent(type, init) {
+    UIEvent.call(this, type, init);
+    init = init || {};
+    this.touches = touchList(init.touches || []);
+    this.targetTouches = touchList(init.targetTouches || []);
+    this.changedTouches = touchList(init.changedTouches || []);
+    modifierInit(this, init);
+  }
+  TouchEvent.prototype = Object.create(UIEvent.prototype);
+  TouchEvent.prototype.constructor = TouchEvent;
+  TouchEvent.prototype.getModifierState = modifierState;
+  // Only where there is a touch screen: `window.TouchEvent` is a touch test too.
+  if (TOUCH_POINTS > 0) {
+    global.Touch = Touch;
+    global.TouchList = TouchList;
+    global.TouchEvent = TouchEvent;
+  }
+
+  // ---- hit testing and capture ----
+
+  // What paints at a point, topmost first. Layers -- a canvas with a layer of
+  // its own, and an <iframe> instance -- sort as the compositor draws them: by
+  // z-index, then later in the document on top, all above the frame's canvas
+  // (a WebGL canvas with no layer). A 2D canvas is a texture source, not a
+  // surface, and an <iframe> counts only once it is showing something.
+  function inside(box, x, y) {
+    return x >= box.x && x < box.x + box.w && y >= box.y && y < box.y + box.h;
+  }
+  function elementsAt(x, y) {
+    var layered = [], framed = [], order = 0;
+    var canvases = documentNode.getElementsByTagName('canvas');
+    for (var i = 0; i < canvases.length; i++) {
+      var canvas = canvases[i];
+      var state = canvasStates.get(canvas);
+      if (!canvas.isConnected || !state || state.context2d) continue;
+      var box = canvas.getBoundingClientRect();
+      if (!inside({ x: box.left, y: box.top, w: box.width, h: box.height }, x, y)) continue;
+      if (state.id === null) framed.push(canvas);
+      else layered.push({ element: canvas, z: state.plane ? state.plane.z | 0 : 0, order: order++ });
+    }
+    if (frameElementCount > 0) {
+      var frames = documentNode.getElementsByTagName('iframe');
+      for (var j = 0; j < frames.length; j++) {
+        var frame = frameStates.get(frames[j]);
+        if (!frame || !frame.plane || !frame.plane.visible || !frame.loaded) continue;
+        if (!inside(frame.plane, x, y)) continue;
+        layered.push({ element: frames[j], z: frame.plane.z | 0, order: order++ });
+      }
+    }
+    layered.sort(function (a, b) { return b.z - a.z || b.order - a.order; });
+    var hits = layered.map(function (entry) { return entry.element; });
+    framed.reverse();
+    hits = hits.concat(framed);
+    var body = documentNode.body;
+    if (body) hits.push(body);
+    if (documentNode.documentElement) hits.push(documentNode.documentElement);
+    return hits;
+  }
+  documentNode.elementFromPoint = function (x, y) {
+    var hits = elementsAt(num(x), num(y));
+    return hits.length ? hits[0] : null;
+  };
+  documentNode.elementsFromPoint = function (x, y) { return elementsAt(num(x), num(y)); };
+
+  var captures = Object.create(null);      // pointerId -> element
+  var activePointers = Object.create(null); // pointerId -> true while pressed or touching
+  Element.prototype.setPointerCapture = function (pointerId) {
+    if (!activePointers[pointerId]) {
+      throw domError("Failed to execute 'setPointerCapture' on 'Element': No active pointer with the given id is found.",
+                     'NotFoundError');
+    }
+    captures[pointerId] = this;
+  };
+  Element.prototype.releasePointerCapture = function (pointerId) {
+    if (captures[pointerId] === this) delete captures[pointerId];
+  };
+  Element.prototype.hasPointerCapture = function (pointerId) { return captures[pointerId] === this; };
+
+  // ---- dispatch ----
+
+  // Several events one after another, each dispatched in full -- listeners and
+  // microtask checkpoints -- before the next is made, so a later one can depend
+  // on how an earlier one went (a cancelled pointerdown, say).
+  function sequence(steps) {
+    var current = null;
+    return function step() {
+      for (;;) {
+        if (current !== null) {
+          if (current()) return true;
+          current = null;
+        }
+        if (steps.length === 0) return false;
+        var next = steps.shift()();
+        current = typeof next === 'function' ? next : null;
+      }
+    };
+  }
+
+  // The window position as page pixels: the drawable, centred in the window and
+  // scaled with its aspect kept, as the present places it.
+  function toPage(input) {
+    var dw = drawableWidth(), dh = drawableHeight();
+    var ww = input.windowWidth, wh = input.windowHeight;
+    if (!(dw > 0 && dh > 0 && ww > 0 && wh > 0)) return { x: input.x, y: input.y, scale: 1 };
+    var scale = Math.min(ww / dw, wh / dh);
+    var left = (ww - dw * scale) / 2, top = (wh - dh * scale) / 2;
+    return { x: (input.x - left) / scale, y: (input.y - top) / scale, scale: scale };
+  }
+
+  function mouseInit(target, at, input, extra) {
+    var box = target && typeof target.getBoundingClientRect === 'function' ? target.getBoundingClientRect() : null;
+    var init = {
+      bubbles: true, cancelable: true, composed: true, view: global,
+      clientX: at.x, clientY: at.y, screenX: at.x, screenY: at.y,
+      offsetX: box ? at.x - box.left : at.x, offsetY: box ? at.y - box.top : at.y,
+      button: input.button < 0 ? 0 : input.button, buttons: input.buttons,
+      shiftKey: !!(input.modifiers & MOD_SHIFT), ctrlKey: !!(input.modifiers & MOD_CONTROL),
+      altKey: !!(input.modifiers & MOD_ALT), metaKey: !!(input.modifiers & MOD_META)
+    };
+    for (var key in extra) init[key] = extra[key];
+    return init;
+  }
+  function fire(target, Kind, type, init) {
+    return function () {
+      if (!target) return null;
+      var event = new Kind(type, init);
+      event.isTrusted = true;
+      fire.last = event;
+      return dispatcher(target, event);
+    };
+  }
+
+  var hovered = null;          // the mouse's target, for over/out/enter/leave
+  var mousePress = null;       // { target, suppressed } while a mouse button is down
+  var touches = Object.create(null); // pointerId -> { target, touch, startX, startY, tap, prevented, primary }
+
+  function pointerInit(input, kind, extra) {
+    var init = { pointerId: input.pointerId, pointerType: kind, isPrimary: input.primary !== false,
+                 pressure: input.pressure, width: 1, height: 1 };
+    for (var key in extra) init[key] = extra[key];
+    return init;
+  }
+
+  // Out of the old target and into the new one: the boundary events.
+  function crossing(steps, from, to, at, input, kind, withMouse) {
+    if (from === to) return;
+    if (from) {
+      var outInit = mouseInit(from, at, input, pointerInit(input, kind, { relatedTarget: to }));
+      steps.push(fire(from, PointerEvent, 'pointerout', outInit));
+      steps.push(fire(from, PointerEvent, 'pointerleave', withoutBubbling(outInit)));
+      if (withMouse) {
+        steps.push(fire(from, MouseEvent, 'mouseout', mouseInit(from, at, input, { relatedTarget: to })));
+        steps.push(fire(from, MouseEvent, 'mouseleave', withoutBubbling(mouseInit(from, at, input, { relatedTarget: to }))));
+      }
+    }
+    if (to) {
+      var overInit = mouseInit(to, at, input, pointerInit(input, kind, { relatedTarget: from }));
+      steps.push(fire(to, PointerEvent, 'pointerover', overInit));
+      steps.push(fire(to, PointerEvent, 'pointerenter', withoutBubbling(overInit)));
+      if (withMouse) {
+        steps.push(fire(to, MouseEvent, 'mouseover', mouseInit(to, at, input, { relatedTarget: from })));
+        steps.push(fire(to, MouseEvent, 'mouseenter', withoutBubbling(mouseInit(to, at, input, { relatedTarget: from }))));
+      }
+    }
+  }
+  function withoutBubbling(init) {
+    var copy = {};
+    for (var key in init) copy[key] = init[key];
+    copy.bubbles = false;
+    copy.cancelable = false;
+    return copy;
+  }
+
+  function mouseSteps(input, at) {
+    var steps = [];
+    var pointer = function (extra) { return pointerInit(input, 'mouse', extra); };
+    var target = captures[1] || (mousePress ? mousePress.target : null) || elementsAt(at.x, at.y)[0] || null;
+    if (input.type === 'leave') {
+      // Out of the window: out of whatever the mouse was over, into nothing.
+      if (!mousePress) {
+        crossing(steps, hovered, null, at, input, 'mouse', true);
+        hovered = null;
+      }
+      return steps;
+    }
+    if (input.type === 'wheel') {
+      steps.push(fire(target, WheelEvent, 'wheel',
+                      mouseInit(target, at, input, { deltaX: input.deltaX, deltaY: input.deltaY, deltaMode: 0 })));
+      return steps;
+    }
+    crossing(steps, hovered, target, at, input, 'mouse', true);
+    hovered = target;
+    if (input.type === 'move') {
+      var movement = { movementX: input.deltaX / at.scale, movementY: input.deltaY / at.scale };
+      steps.push(fire(target, PointerEvent, 'pointermove', mouseInit(target, at, input, pointer(movement))));
+      steps.push(function () {
+        if (mousePress && mousePress.suppressed) return null;
+        return fire(target, MouseEvent, 'mousemove', mouseInit(target, at, input, movement))();
+      });
+      return steps;
+    }
+    if (input.type === 'down') {
+      activePointers[1] = true;
+      var press = mousePress || { target: target, suppressed: false, button: input.button };
+      mousePress = press;
+      steps.push(function () {
+        var stepper = fire(target, PointerEvent, 'pointerdown', mouseInit(target, at, input, pointer({})))();
+        var event = fire.last;
+        return sequence([function () { return stepper; }, function () {
+          if (event.defaultPrevented) press.suppressed = true;
+          return null;
+        }]);
+      });
+      steps.push(function () {
+        if (press.suppressed) return null;
+        return fire(target, MouseEvent, 'mousedown', mouseInit(target, at, input, { detail: input.clicks || 1 }))();
+      });
+      return steps;
+    }
+    // up
+    var pressed = mousePress;
+    var released = target;
+    steps.push(fire(released, PointerEvent, 'pointerup', mouseInit(released, at, input, pointer({}))));
+    steps.push(function () {
+      if (pressed && pressed.suppressed) return null;
+      return fire(released, MouseEvent, 'mouseup', mouseInit(released, at, input, { detail: input.clicks || 1 }))();
+    });
+    if (captures[1]) {
+      var lost = captures[1];
+      steps.push(function () {
+        delete captures[1];
+        return fire(lost, PointerEvent, 'lostpointercapture', withoutBubbling(mouseInit(lost, at, input, pointer({}))))();
+      });
+    }
+    // A click needs the press and the release on the same element. A cancelled
+    // pointerdown suppresses the mouse events, not the click (Pointer Events 3).
+    var clicked = pressed && pressed.target === released;
+    if (clicked && input.button === 0) {
+      steps.push(fire(released, PointerEvent, 'click', mouseInit(released, at, input, pointer({ detail: input.clicks || 1 }))));
+      if (input.clicks === 2) {
+        steps.push(fire(released, MouseEvent, 'dblclick', mouseInit(released, at, input, { detail: 2 })));
+      }
+    } else if (clicked) {
+      steps.push(fire(released, PointerEvent, 'auxclick', mouseInit(released, at, input, pointer({ detail: 1 }))));
+      if (input.button === 2) {
+        steps.push(fire(released, PointerEvent, 'contextmenu', mouseInit(released, at, input, pointer({ detail: 0 }))));
+      }
+    }
+    if (input.buttons === 0) {
+      mousePress = null;
+      delete activePointers[1];
+    }
+    return steps;
+  }
+
+  function touchObject(id, target, at, input) {
+    return new Touch({ identifier: id, target: target, clientX: at.x, clientY: at.y, screenX: at.x,
+                       screenY: at.y, radiusX: 1, radiusY: 1, force: input.pressure });
+  }
+  function touchLists(changed) {
+    var all = [], same = [];
+    for (var id in touches) {
+      all.push(touches[id].touch);
+      if (touches[id].target === changed.target) same.push(touches[id].touch);
+    }
+    return { touches: all, targetTouches: same };
+  }
+
+  function touchSteps(input, at) {
+    var steps = [];
+    var id = input.pointerId;
+    var record = touches[id];
+    var pointer = function (extra) { return pointerInit(input, 'touch', extra); };
+    if (input.type === 'down') {
+      var target = elementsAt(at.x, at.y)[0] || null;
+      record = touches[id] = { target: target, touch: null, startX: at.x, startY: at.y, tap: true,
+                               prevented: false, pointerPrevented: false, primary: input.primary !== false };
+      record.touch = touchObject(id, target, at, input);
+      activePointers[id] = true;
+      crossing(steps, null, target, at, input, 'touch', false);
+      steps.push(function () {
+        var stepper = fire(target, PointerEvent, 'pointerdown', mouseInit(target, at, input, pointer({})))();
+        var event = fire.last;
+        return sequence([function () { return stepper; }, function () {
+          if (event.defaultPrevented) record.pointerPrevented = true;
+          return null;
+        }]);
+      });
+      steps.push(touchEventStep('touchstart', record, input));
+      return steps;
+    }
+    if (!record) return steps;
+    var current = captures[id] || record.target;
+    record.touch = touchObject(id, record.target, at, input);
+    if (input.type === 'move') {
+      if (Math.abs(at.x - record.startX) > 10 || Math.abs(at.y - record.startY) > 10) record.tap = false;
+      steps.push(fire(current, PointerEvent, 'pointermove', mouseInit(current, at, input, pointer({}))));
+      steps.push(touchEventStep('touchmove', record, input));
+      return steps;
+    }
+    var ended = input.type === 'up';
+    steps.push(fire(current, PointerEvent, ended ? 'pointerup' : 'pointercancel',
+                    mouseInit(current, at, input, pointer({}))));
+    crossing(steps, current, null, at, input, 'touch', false);
+    if (captures[id]) {
+      var lost = captures[id];
+      steps.push(function () {
+        delete captures[id];
+        return fire(lost, PointerEvent, 'lostpointercapture', withoutBubbling(mouseInit(lost, at, input, pointer({}))))();
+      });
+    }
+    steps.push(function () {
+      delete touches[id];
+      delete activePointers[id];
+      return null;
+    });
+    steps.push(touchEventStep(ended ? 'touchend' : 'touchcancel', record, input));
+    // A tap: the mouse events a page written for the mouse is waiting for.
+    if (ended) {
+      steps.push(function () {
+        if (!record.tap || !record.primary || record.prevented || record.pointerPrevented) return null;
+        var tapTarget = elementsAt(at.x, at.y)[0] || null;
+        var press = { button: 0, buttons: 1, modifiers: input.modifiers, clicks: 1 };
+        var free = { button: 0, buttons: 0, modifiers: input.modifiers, clicks: 1 };
+        return sequence([
+          fire(tapTarget, MouseEvent, 'mousemove', mouseInit(tapTarget, at, free, {})),
+          fire(tapTarget, MouseEvent, 'mousedown', mouseInit(tapTarget, at, press, { detail: 1 })),
+          fire(tapTarget, MouseEvent, 'mouseup', mouseInit(tapTarget, at, free, { detail: 1 })),
+          fire(tapTarget, PointerEvent, 'click', mouseInit(tapTarget, at, free, pointerInit(input, 'touch', { detail: 1 })))
+        ]);
+      });
+    }
+    return steps;
+  }
+
+  function touchEventStep(type, record, input) {
+    return function () {
+      var lists = touchLists(record);
+      var init = {
+        bubbles: true, cancelable: type !== 'touchcancel', composed: true, view: global,
+        touches: lists.touches, targetTouches: lists.targetTouches, changedTouches: [record.touch],
+        shiftKey: !!(input.modifiers & MOD_SHIFT), ctrlKey: !!(input.modifiers & MOD_CONTROL),
+        altKey: !!(input.modifiers & MOD_ALT), metaKey: !!(input.modifiers & MOD_META)
+      };
+      var stepper = fire(record.target, TouchEvent, type, init)();
+      var event = fire.last;
+      return sequence([function () { return stepper; }, function () {
+        if (event && event.defaultPrevented && (type === 'touchstart' || type === 'touchend')) record.prevented = true;
+        return null;
+      }]);
+    };
+  }
+
+  // An <iframe> under a press gets it: the press focuses the instance (the
+  // page freezes, as for `iframe.focus()`), and goes to it in its own
+  // coordinates; from there the host routes the pointer to it directly
+  // (InputRouter::deliverPointer), until a press outside hands focus back.
+  // Over an instance that is not focused, the page sees only the element's
+  // boundary events: the instance is frozen and hears nothing.
+  function frameUnder(input, at) {
+    if (frameElementCount === 0 || input.type === 'leave') return null;
+    var id = input.kind === 'touch' ? input.pointerId : 1;
+    if (captures[id] || (input.kind !== 'touch' && mousePress)) return null;
+    var top = elementsAt(at.x, at.y)[0];
+    if (!top || top.localName !== 'iframe') return null;
+    var state = frameStates.get(top);
+    return state && state.id !== null && state.plane ? { element: top, state: state } : null;
+  }
+  function forwardToFrame(hit, input, at) {
+    var api = instancesApi();
+    if (api === null || typeof api.pointer !== 'function') return;
+    if (focusedElement !== hit.element) hit.element.focus();
+    var plane = hit.state.plane, local = {};
+    for (var key in input) local[key] = input[key];
+    local.x = at.x - plane.x;
+    local.y = at.y - plane.y;
+    local.windowWidth = plane.w;
+    local.windowHeight = plane.h;
+    api.pointer(hit.state.id, local);
+  }
+
+  global.__screenkitPointer = function (input) {
+    var at = toPage(input);
+    var hit = frameUnder(input, at);
+    if (hit !== null && input.type === 'down') {
+      var steps = [];
+      if (input.kind !== 'touch') {
+        crossing(steps, hovered, hit.element, at, input, 'mouse', true);
+        hovered = hit.element;
+      }
+      steps.push(function () { forwardToFrame(hit, input, at); return null; });
+      return sequence(steps);
+    }
+    return sequence(input.kind === 'touch' ? touchSteps(input, at) : mouseSteps(input, at));
   };
 
 

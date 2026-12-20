@@ -11,6 +11,7 @@
 
 #include <SDL3/SDL_gamepad.h>
 #include <SDL3/SDL_joystick.h>
+#include <SDL3/SDL_touch.h>
 
 #include "input/Gamepads.h"
 
@@ -119,6 +120,24 @@ void installGamepads(jsi::Runtime& runtime) {
          });
 
   host.getObject(runtime).setProperty(runtime, "gamepads", std::move(api));
+
+  // `__screenkit.input.touchPoints()`: 10 when the device has a touch screen,
+  // 0 when it has none. The DOM shim reads it once, before the app runs, for
+  // `navigator.maxTouchPoints` and the `ontouch*` handlers that libraries test
+  // for a touch screen. A trackpad is not one: SDL reports it as indirect.
+  jsi::Object input(runtime);
+  method(runtime, input, "touchPoints", 0,
+         [](jsi::Runtime&, const jsi::Value&, const jsi::Value*, std::size_t) -> jsi::Value {
+           int count = 0;
+           SDL_TouchID* devices = SDL_GetTouchDevices(&count);
+           bool direct = false;
+           for (int i = 0; devices != nullptr && i < count; ++i) {
+             if (SDL_GetTouchDeviceType(devices[i]) == SDL_TOUCH_DEVICE_DIRECT) direct = true;
+           }
+           SDL_free(devices);
+           return jsi::Value(direct ? 10 : 0);
+         });
+  host.getObject(runtime).setProperty(runtime, "input", std::move(input));
 }
 
 }  // namespace screenkit

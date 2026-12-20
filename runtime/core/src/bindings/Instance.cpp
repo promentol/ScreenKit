@@ -27,6 +27,7 @@
 #include <utility>
 #include <vector>
 
+#include <screenkit/Input.h>
 #include <screenkit/Log.h>
 
 #include "../compositor/Compositor.h"
@@ -135,6 +136,8 @@ class InstanceBinding : public ChannelTarget, public std::enable_shared_from_thi
     /// microtask checkpoint between (EventChannel).
     std::shared_ptr<Poster> poster;
     std::uint32_t serial = 0;
+    /// Where it is drawn, for pointer input once it has focus (FocusTarget).
+    FocusPlane plane;
   };
 
   std::shared_ptr<JsExecutor> executor;
@@ -279,7 +282,20 @@ class InstanceBinding : public ChannelTarget, public std::enable_shared_from_thi
         return;
       }
       incoming->instance->setPaused(false);
-      if (target) target->set(incoming->instance->runtime());
+      // A press outside the instance hands focus back, as `window.parent.focus()`
+      // does -- from the main thread here, while this page is frozen.
+      std::weak_ptr<InstanceBinding> weak = weak_from_this();
+      std::shared_ptr<JsExecutor> exec = executor;
+      auto giveBack = [weak, exec] {
+        auto live = weak.lock();
+        if (!live || !exec) return;
+        live->focusRequest.store(0);
+        thawRuntime(live->control);
+        exec->invokeAsync([weak](jsi::Runtime&) {
+          if (auto b2 = weak.lock()) b2->focus(0);
+        });
+      };
+      if (target) target->set(incoming->instance->runtime(), incoming->plane, std::move(giveBack));
       focusEvent(id, "focus");
     }
   }
@@ -689,6 +705,60 @@ std::shared_ptr<InstanceBinding> installInstances(jsi::Runtime& runtime,
                                       ? std::max(0.0, std::min(1.0, args[7].getNumber()))
                                       : 1.0;
                   b->layers->set(id, layer);
+                  // And for pointer input: the rect, with the page's drawable size
+                  // the shim passes after the opacity.
+                  FocusPlane plane;
+                  plane.x = layer.rect.x;
+                  plane.y = layer.rect.y;
+                  plane.width = layer.rect.width;
+                  plane.height = layer.rect.height;
+                  plane.pageWidth = number(8);
+                  plane.pageHeight = number(9);
+                  plane.valid = layer.visible && plane.pageWidth > 0 && plane.pageHeight > 0;
+                  entry->plane = plane;
+                  if (b->focused == id && b->registry) focusTarget(*b->registry)->setPlane(plane);
+                  return jsi::Value::undefined();
+                });
+
+    // `pointer(id, detail)`: a press the page's shim found on this instance (it
+    // has just focused it), in the instance's own coordinates, delivered as the
+    // host delivers its own (`deliverPointerTo`).
+    setFunction(runtime, api, "pointer", 2,
+                [weak](jsi::Runtime& rt, const jsi::Value&, const jsi::Value* args,
+                       size_t count) -> jsi::Value {
+                  const std::uint64_t id = idArg(rt, args, count, "pointer");
+                  auto b = weak.lock();
+                  if (!b || b->stopped || count < 2 || !args[1].isObject()) return jsi::Value::undefined();
+                  InstanceBinding::Entry* entry = b->find(id);
+                  if (entry == nullptr || !entry->instance) return jsi::Value::undefined();
+                  jsi::Object detail = args[1].getObject(rt);
+                  const auto number = [&](const char* key) {
+                    jsi::Value v = detail.getProperty(rt, key);
+                    return v.isNumber() && std::isfinite(v.getNumber()) ? v.getNumber() : 0.0;
+                  };
+                  const auto text = [&](const char* key) {
+                    jsi::Value v = detail.getProperty(rt, key);
+                    return v.isString() ? v.getString(rt).utf8(rt) : std::string();
+                  };
+                  PointerInput input;
+                  input.kind = text("kind") == "touch" ? PointerInput::Kind::Touch : PointerInput::Kind::Mouse;
+                  input.type = text("type");
+                  if (input.type.empty()) return jsi::Value::undefined();
+                  input.pointerId = static_cast<int>(number("pointerId"));
+                  jsi::Value primary = detail.getProperty(rt, "primary");
+                  input.primary = !primary.isBool() || primary.getBool();
+                  input.x = static_cast<float>(number("x"));
+                  input.y = static_cast<float>(number("y"));
+                  input.windowWidth = static_cast<float>(number("windowWidth"));
+                  input.windowHeight = static_cast<float>(number("windowHeight"));
+                  input.button = static_cast<int>(number("button"));
+                  input.buttons = static_cast<unsigned>(number("buttons"));
+                  input.modifiers = static_cast<unsigned>(number("modifiers"));
+                  input.deltaX = static_cast<float>(number("deltaX"));
+                  input.deltaY = static_cast<float>(number("deltaY"));
+                  input.pressure = static_cast<float>(number("pressure"));
+                  input.clicks = static_cast<int>(number("clicks"));
+                  deliverPointerTo(entry->instance->runtime(), input);
                   return jsi::Value::undefined();
                 });
 

@@ -57,6 +57,16 @@
     tell({ key: e.key, keys: keys.length });
   });
 
+  // Pointer input, reported with the coordinates this app saw: its own page
+  // pixels, wherever the launcher placed it and however the window scales it.
+  var pointers = [];
+  ['pointerdown', 'pointerup', 'click'].forEach(function (type) {
+    window.addEventListener(type, function (e) {
+      pointers.push(type + '@' + Math.round(e.clientX) + ',' + Math.round(e.clientY));
+      tell({ pointer: pointers.join(' ') });
+    });
+  });
+
   window.addEventListener('message', function (event) {
     var data = event.data;
     if (!data || typeof data !== 'object') return;

@@ -1,6 +1,6 @@
 ---
-title: 'Input: remotes and gamepads'
-description: Every remote arrives as a keyboard event; gamepads arrive as keys until your app claims them through the Gamepad API.
+title: 'Input: remotes, gamepads, mouse and touch'
+description: Every remote arrives as a keyboard event; gamepads arrive as keys until your app claims them through the Gamepad API; a mouse or touch screen arrives as pointer, mouse and touch events.
 ---
 
 Every platform's input arrives as **DOM keyboard events**, because SDL has already normalised the
@@ -52,6 +52,38 @@ released. Keyboards and remotes are unaffected, and there is no way back.
 This is what you want if you read pads directly — and a surprise if you called `getGamepads()` to
 feature-detect. Don't probe with it.
 :::
+
+## Mouse and touch
+
+A mouse, trackpad or touch screen arrives as the DOM's own events, in a browser's order, so a game
+written for the web keeps its click and tap handling:
+
+| Input | Events |
+|---|---|
+| Mouse move | `pointerover`/`pointerenter` and `mouseover`/`mouseenter` on entering a target, then `pointermove`, `mousemove`; `pointerout`/`mouseout` on leaving the window |
+| Mouse press and release | `pointerdown`, `mousedown`, `pointerup`, `mouseup`, then `click` (`dblclick` on the second), `auxclick` and `contextmenu` for the other buttons |
+| Wheel, trackpad scroll | `wheel`, in pixels (`deltaMode` 0), a notch being 100 |
+| Touch | `pointerdown` + `touchstart`, `pointermove` + `touchmove`, `pointerup` + `touchend`; a tap then fires `mousedown`, `mouseup` and `click` |
+
+- **Coordinates** are page pixels: the drawable's, wherever the window is and however it is scaled.
+  `clientX`/`clientY`, `offsetX`/`offsetY` (against the target's rectangle) and `movementX`/`movementY`
+  are all set.
+- **The target** is the topmost canvas that paints under the point, else `<body>`. There is no
+  layout engine, so an ordinary `<div>` or `<button>` is never hit: draw your UI in the canvas, as
+  PixiJS, Phaser, KAPLAY and three.js do. A pressed pointer keeps its target until released, and
+  `setPointerCapture` moves it.
+- **Cancelling** `pointerdown` suppresses that press's mouse events; cancelling `touchstart` or
+  `touchend` suppresses the tap's.
+- **Touch is advertised only where there is a touch screen** (iPhone, iPad, Android phones and
+  tablets, Linux handhelds with one): `navigator.maxTouchPoints` and `'ontouchstart' in window`, which
+  is how libraries decide. A Mac's trackpad is a mouse. Moves are coalesced to one per frame, as a
+  browser does.
+- **TVs** have no pointer: the Siri Remote's touch surface and an Android TV remote stay keys.
+- **`<iframe>`s:** the one on screen under a press gets it. The press focuses that instance (the
+  page freezes, as for `iframe.focus()`) and arrives in the instance's own coordinates; from then
+  every move, release and wheel goes to it directly. A press outside it hands focus back to the page,
+  which hears that press. Over an instance that is not focused, the page sees only the `<iframe>`
+  element's boundary events.
 
 ## Input follows focus
 
