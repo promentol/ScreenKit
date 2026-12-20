@@ -223,7 +223,9 @@ if(_uikit)
               --output-partial-info-plist "${_partial}" --notices --warnings --errors
       COMMAND /usr/libexec/PlistBuddy -c "Merge ${_partial}"
               "$<TARGET_BUNDLE_CONTENT_DIR:screenkit-host>/Info.plist"
-      COMMENT "compiling the app's asset catalog")
+      COMMENT "compiling the app's asset catalog"
+      # The tvOS icon set's name has spaces and an '&', which the shell would split.
+      VERBATIM)
     file(GLOB_RECURSE _asset_files CONFIGURE_DEPENDS "${SCREENKIT_APP_ASSETS}/*")
     set_property(TARGET screenkit-host APPEND PROPERTY LINK_DEPENDS ${_asset_files})
   endif()
