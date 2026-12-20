@@ -10843,6 +10843,190 @@
   }
 
   // -------------------------------------------------------------------------
+  // Storage: localStorage and sessionStorage
+  //
+  // The WHATWG Storage interface: length, key(), getItem(), setItem(),
+  // removeItem(), clear(), and the named properties (`localStorage.score = 3`),
+  // through a Proxy as a browser's are.
+  //
+  // localStorage persists through __screenkit.storage (bindings/Storage.h):
+  // NSUserDefaults on Apple -- a tvOS app has no lasting files of its own -- and
+  // a file in the app's private data directory elsewhere. The whole store is
+  // written on each change; stores are small, and a write either lands whole or
+  // leaves the previous one. Each app has its own store, named by the `id` its
+  // package manifest carries (`screenkit bundle` writes it from package.json);
+  // a page from a dev server is keyed by that server's host instead.
+  //
+  // A store holds at most what `quota()` says (5 M characters, less on tvOS),
+  // counting keys and values as a browser does; past that setItem throws
+  // QuotaExceededError and changes nothing. sessionStorage is the same
+  // interface, in memory, for the runtime's life. A sandboxed <iframe> without
+  // allow-storage gets no localStorage: reading it throws SecurityError.
+  // -------------------------------------------------------------------------
+
+  var storageIo = io && io.storage ? io.storage : null;
+  var storageStates = new WeakMap();
+  function Storage() { throw new TypeError("Failed to construct 'Storage': Illegal constructor"); }
+  function storageOf(value) {
+    var s = storageStates.get(value);
+    if (s === undefined) throw new TypeError('Illegal invocation: the receiver is not a Storage');
+    if (s.persistent && !s.loaded) loadStore(s);
+    return s;
+  }
+  function storageScope() {
+    try {
+      var bytes = new Uint8Array(io.readFile('manifest.json'));
+      var manifest = JSON.parse(utf8 !== null ? utf8.decode(bytes) : String.fromCharCode.apply(null, bytes));
+      if (manifest && typeof manifest.id === 'string' && /^[A-Za-z0-9._-]{1,200}$/.test(manifest.id)) {
+        return manifest.id;
+      }
+    } catch (e) { /* no package (a dev server, a test): fall through */ }
+    var host = String(global.location && global.location.host || '').replace(/[^A-Za-z0-9._-]/g, '_');
+    return host ? 'dev-' + host : 'default';
+  }
+  function loadStore(s) {
+    s.loaded = true;
+    s.scope = storageScope();
+    s.quota = storageIo.quota();
+    var text = null;
+    try {
+      text = storageIo.load(s.scope);
+    } catch (e) {
+      announce('storage-load', 'ScreenKit: localStorage could not be read (' + (e && e.message) + '); it starts empty.');
+    }
+    if (text === null || text === '') return;
+    try {
+      var pairs = JSON.parse(text);
+      for (var i = 0; i < pairs.length; i++) {
+        s.map.set(String(pairs[i][0]), String(pairs[i][1]));
+        s.used += String(pairs[i][0]).length + String(pairs[i][1]).length;
+      }
+    } catch (e) {
+      announce('storage-corrupt', 'ScreenKit: the saved localStorage of "' + s.scope + '" is not readable; it starts empty.');
+    }
+  }
+  function persist(s) {
+    if (!s.persistent) return;
+    var pairs = [];
+    s.map.forEach(function (v, k) { pairs.push([k, v]); });
+    storageIo.save(s.scope, JSON.stringify(pairs));
+  }
+  function quotaError() {
+    return domError("Failed to execute 'setItem' on 'Storage': Setting the value exceeded the quota.",
+                    'QuotaExceededError');
+  }
+  function setItem(s, key, value) {
+    key = String(key);
+    value = String(value);
+    var old = s.map.get(key);
+    var used = s.used - (old === undefined ? 0 : key.length + old.length) + key.length + value.length;
+    if (used > s.quota) throw quotaError();
+    if (old === value) return;
+    s.map.set(key, value);
+    var before = s.used;
+    s.used = used;
+    try {
+      persist(s);
+    } catch (e) {
+      // The platform refused the write: undo, so memory matches what is saved.
+      if (old === undefined) s.map.delete(key); else s.map.set(key, old);
+      s.used = before;
+      throw quotaError();
+    }
+  }
+  function removeItem(s, key) {
+    key = String(key);
+    var old = s.map.get(key);
+    if (old === undefined) return;
+    s.map.delete(key);
+    s.used -= key.length + old.length;
+    persist(s);
+  }
+  define(Storage.prototype, {
+    length: { get: function () { return storageOf(this).map.size; } },
+    key: function (index) {
+      var s = storageOf(this), i = index >>> 0, n = 0, found = null;
+      if (i >= s.map.size) return null;
+      s.map.forEach(function (v, k) { if (n++ === i) found = k; });
+      return found;
+    },
+    getItem: function (key) {
+      var v = storageOf(this).map.get(String(key));
+      return v === undefined ? null : v;
+    },
+    setItem: function (key, value) {
+      if (arguments.length < 2) {
+        throw new TypeError("Failed to execute 'setItem' on 'Storage': 2 arguments required, but only " + arguments.length + ' present.');
+      }
+      setItem(storageOf(this), key, value);
+    },
+    removeItem: function (key) { removeItem(storageOf(this), key); },
+    clear: function () {
+      var s = storageOf(this);
+      if (s.map.size === 0) return;
+      s.map.clear();
+      s.used = 0;
+      if (s.persistent) storageIo.remove(s.scope);
+    }
+  });
+  global.Storage = Storage;
+
+  // A Storage with named properties: `store.x` reads, writes and deletes items,
+  // except where the name is one of Storage's own members.
+  function makeStorage(persistent) {
+    var target = Object.create(Storage.prototype);
+    var state = { persistent: persistent, loaded: !persistent, map: new Map(), used: 0, scope: '',
+                  quota: persistent ? 0 : 5 * 1024 * 1024 };
+    storageStates.set(target, state);
+    if (typeof Proxy !== 'function') return target;
+    var proxy = new Proxy(target, {
+      get: function (t, p) {
+        if (typeof p === 'symbol' || p in t) return t[p];
+        var v = storageOf(t).map.get(p);
+        return v === undefined ? undefined : v;
+      },
+      set: function (t, p, v) {
+        if (typeof p === 'symbol' || p in Storage.prototype) { t[p] = v; return true; }
+        setItem(storageOf(t), p, v);
+        return true;
+      },
+      deleteProperty: function (t, p) {
+        if (typeof p !== 'symbol') removeItem(storageOf(t), p);
+        return true;
+      },
+      has: function (t, p) { return p in t || (typeof p === 'string' && storageOf(t).map.has(p)); },
+      ownKeys: function (t) {
+        var keys = [];
+        storageOf(t).map.forEach(function (v, k) { keys.push(k); });
+        return keys;
+      },
+      getOwnPropertyDescriptor: function (t, p) {
+        if (typeof p !== 'string') return undefined;
+        var v = storageOf(t).map.get(p);
+        if (v === undefined) return undefined;
+        return { value: v, writable: true, enumerable: true, configurable: true };
+      }
+    });
+    storageStates.set(proxy, state);
+    return proxy;
+  }
+
+  var localStore = storageIo !== null ? makeStorage(true) : null;
+  var sessionStore = makeStorage(false);
+  Object.defineProperty(global, 'localStorage', {
+    get: function () {
+      if (localStore === null) {
+        throw domError("Failed to read the 'localStorage' property from 'Window': The document is sandboxed and lacks the 'allow-storage' flag.", 'SecurityError');
+      }
+      return localStore;
+    },
+    enumerable: true, configurable: true
+  });
+  Object.defineProperty(global, 'sessionStorage', {
+    get: function () { return sessionStore; }, enumerable: true, configurable: true
+  });
+
+  // -------------------------------------------------------------------------
   // Gamepads: the W3C Gamepad API
   //
   // SDL's gamepads, each in the `standard` mapping: buttons 0-3 South, East,

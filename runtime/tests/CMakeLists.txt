@@ -357,6 +357,12 @@ set(SCREENKIT_TEST_CASES
 # dev-absent runs in every build: a runtime nobody gave the dev bindings has no
 # `__screenkit.dev`. The rest need runtime/dev.
 list(APPEND SCREENKIT_TEST_CASES dev-absent)
+# localStorage (bindings/Storage.h): persistence across runtimes, the quota, the
+# sandbox; and on Apple the NSUserDefaults backend itself.
+list(APPEND SCREENKIT_TEST_CASES storage-local storage-sandboxed)
+if(APPLE)
+  list(APPEND SCREENKIT_TEST_CASES storage-user-defaults)
+endif()
 # Web Audio (bindings/Audio.h): each row on SDL's disk driver, so the suite is
 # silent and audio-mix can read back what was mixed.
 list(APPEND SCREENKIT_TEST_CASES audio-context audio-decode audio-mix audio-ended audio-runtime-pause

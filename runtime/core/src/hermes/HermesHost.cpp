@@ -16,6 +16,7 @@
 #include "../bindings/Instance.h"
 #include "../bindings/Audio.h"
 #include "../bindings/Media.h"
+#include "../bindings/Storage.h"
 #include "../bindings/Net.h"
 #include "../bindings/Text.h"
 #include "../bindings/Timers.h"
@@ -195,6 +196,8 @@ void HermesHost::threadMain() {
             "sandboxed without allow-media: __screenkit.media is not installed, and <video> reports "
             "no player as it does on a platform without one");
       }
+      // localStorage's persistence; a sandbox without allow-storage gets none.
+      if (config_.sandbox.storage()) installStorage(*runtime_);
       text_ = installText(*runtime_);
       // Reads the process's gamepad snapshot; holds nothing to shut down.
       installGamepads(*runtime_);

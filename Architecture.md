@@ -179,7 +179,7 @@ compatibility contract, published as TypeScript defs in `@screenkit/types`.
 `Headers`, `Request`, `Response`, `AbortController`/`AbortSignal`, `FormData`, and streaming request and
 response bodies over `ReadableStream`), `XMLHttpRequest` (the whole of it, upload progress included),
 `WebSocket`, `EventSource`, a cookie jar, `URL`, `URLSearchParams`, `TextEncoder`/`Decoder`,
-`performance`, `requestAnimationFrame`, `crypto.getRandomValues`, `localStorage`, `structuredClone`,
+`performance`, `requestAnimationFrame`, `crypto.getRandomValues`, `localStorage` (persistent: `NSUserDefaults` on Apple, the app's private files elsewhere; `runtime/js/README.md`, "Storage"), `sessionStorage`, `structuredClone`,
 `Blob`/`File`, `WebGLRenderingContext` / `WebGL2RenderingContext`, `Image` (package or network),
 `postMessage` / `MessageEvent`, `window.parent`, `window.top`, `document.body` (the root compositor layer).
 

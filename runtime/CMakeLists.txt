@@ -176,6 +176,8 @@ add_library(screenkit-core STATIC
   core/src/bindings/Instance.cpp
   core/src/bindings/ImageDecode.cpp
   core/src/bindings/Net.cpp
+  core/src/bindings/Storage.cpp
+  core/src/bindings/StorageFile.cpp
   core/src/bindings/Text.cpp
   core/src/bindings/WebGL.cpp
   core/src/bundle/Package.cpp
@@ -223,6 +225,7 @@ else()
 endif()
 if(APPLE)
   target_sources(screenkit-core PRIVATE
+    core/src/bindings/StorageApple.mm
     core/src/gfx/GlSurface.cpp
     core/src/gfx/MetalLayerSize.mm
     core/src/gfx/angle_stubs.mm)

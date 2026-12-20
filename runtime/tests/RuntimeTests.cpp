@@ -9353,7 +9353,9 @@ void iframeSandbox() {
   // these tokens appears in the unknown-token warning's own list, so matching a
   // token name alone would pass with the message it is about deleted.
   CHECK(capture.has(screenkit::LogLevel::Warn, "unknown sandbox token \"allow-nonsense\""));
-  CHECK(capture.has(screenkit::LogLevel::Warn, "accepted and reserved"));
+  // allow-storage gates __screenkit.storage now (storage-sandboxed), so it is
+  // no longer announced as reserved.
+  CHECK(!capture.has(screenkit::LogLevel::Warn, "accepted and reserved"));
   domEval(host.runtime, "f.remove(); f = null;");
   tickTree(host, 2);
 
@@ -10894,6 +10896,92 @@ run(async function () {
   std::remove(path.c_str());
 }
 
+// --- Storage: localStorage persists, sessionStorage does not -------------------------
+// The file backend, in a directory of the row's own (SCREENKIT_STORAGE_DIR), so
+// the suite never touches a real store.
+std::string useStorageDir(const char* row) {
+  const std::string dir = (std::filesystem::temp_directory_path() /
+                           (std::string("screenkit-storage-") + row + "-" + std::to_string(::getpid())))
+                              .string();
+  std::filesystem::remove_all(dir);
+  ::setenv("SCREENKIT_STORAGE_DIR", dir.c_str(), 1);
+  return dir;
+}
+
+void storageLocal() {
+  const std::string dir = useStorageDir("local");
+  {
+    auto runtime = domRuntime();
+    if (!runtime) return;
+    CHECK_EQ(domEval(runtime,
+        "localStorage.setItem('level', 3); localStorage.best = '1:02'; localStorage.setItem('x', 'gone');"
+        "localStorage.removeItem('x'); sessionStorage.setItem('s', 'kept for now');"
+        "[localStorage instanceof Storage, localStorage.length, localStorage.getItem('level'), typeof localStorage.getItem('level'),"
+        " localStorage.best, localStorage.getItem('missing'), localStorage.key(0), localStorage.key(1), localStorage.key(2),"
+        " Object.keys(localStorage).join('+'), 'best' in localStorage, __screenkit.storage.where()].join(',');"),
+        std::string("true,2,3,string,1:02,,level,best,,level+best,true,file (SCREENKIT_STORAGE_DIR)"));
+    // Over the quota: QuotaExceededError, and nothing changes.
+    CHECK_EQ(domEval(runtime,
+        "var big = new Array(__screenkit.storage.quota() + 2).join('z');"
+        "var name = ''; try { localStorage.setItem('big', big); } catch (e) { name = e.name + ':' + (e instanceof DOMException); }"
+        "[name, localStorage.length, localStorage.getItem('big')].join(',');"),
+        std::string("QuotaExceededError:true,2,"));
+    CHECK_EQ(domEval(runtime, "delete localStorage.best; localStorage.length + ',' + localStorage.best;"),
+             std::string("1,undefined"));
+  }
+  // A new runtime in the same process -- as after a restart -- sees the store;
+  // sessionStorage starts empty.
+  {
+    auto runtime = domRuntime();
+    if (!runtime) return;
+    CHECK_EQ(domEval(runtime, "[localStorage.length, localStorage.getItem('level'), sessionStorage.length].join(',');"),
+             std::string("1,3,0"));
+    CHECK_EQ(domEval(runtime, "localStorage.clear(); localStorage.length;"), std::string("0"));
+  }
+  {
+    auto runtime = domRuntime();
+    if (!runtime) return;
+    CHECK_EQ(domEval(runtime, "String(localStorage.length);"), std::string("0"));
+  }
+  std::filesystem::remove_all(dir);
+  ::unsetenv("SCREENKIT_STORAGE_DIR");
+}
+
+// A sandboxed <iframe> without allow-storage: no localStorage, as in a browser.
+void storageSandboxed() {
+  useStorageDir("sandboxed");
+  screenkit::RuntimeConfig config = testConfig();
+  config.sandbox.sandboxed = true;
+  config.sandbox.allowStorage = false;
+  auto runtime = screenkit::Runtime::create(config);
+  CHECK(runtime != nullptr);
+  if (!runtime || !installDomShim(runtime)) return;
+  auto got = runtime->evaluateSource(
+      "var n = ''; try { localStorage; } catch (e) { n = e.name; }"
+      "[n, typeof __screenkit.storage, sessionStorage.length].join(',');", "sandboxed.js");
+  CHECK(got.ok);
+  CHECK_EQ(got.value, std::string("SecurityError,undefined,0"));
+  ::unsetenv("SCREENKIT_STORAGE_DIR");
+}
+
+#if defined(__APPLE__)
+// The default Apple backend: NSUserDefaults, surviving the runtime.
+void storageUserDefaults() {
+  ::unsetenv("SCREENKIT_STORAGE_DIR");
+  {
+    auto runtime = domRuntime();
+    if (!runtime) return;
+    CHECK_EQ(domEval(runtime, "localStorage.clear(); localStorage.setItem('row', 'storage-user-defaults');"
+                              "__screenkit.storage.where();"),
+             std::string("NSUserDefaults"));
+  }
+  auto runtime = domRuntime();
+  if (!runtime) return;
+  CHECK_EQ(domEval(runtime, "var v = localStorage.getItem('row'); localStorage.clear(); v;"),
+           std::string("storage-user-defaults"));
+}
+#endif
+
 void devAbsent() {
   auto runtime = screenkit::Runtime::create(testConfig());
   CHECK(runtime != nullptr);
@@ -11043,6 +11131,11 @@ const std::map<std::string, std::function<void()>>& cases() {
       {"bytecode-version-pin", bytecodeVersionPin},
       {"timers-ordering", timersOrdering},
       {"dev-absent", devAbsent},
+      {"storage-local", storageLocal},
+      {"storage-sandboxed", storageSandboxed},
+#if defined(__APPLE__)
+      {"storage-user-defaults", storageUserDefaults},
+#endif
       {"audio-context", audioContext},
       {"audio-decode", audioDecode},
       {"audio-mix", audioMix},

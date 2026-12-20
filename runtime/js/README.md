@@ -395,6 +395,7 @@ evidence is Phaser's gamepad plugin (`device/Input.js` enables it on `navigator.
 | Paths | `Path2D` | JS, records commands |
 | Timers | `setTimeout` & co, `requestAnimationFrame`, `queueMicrotask` | native, since M3 |
 | Audio | `AudioContext`, `OfflineAudioContext`, `AudioBuffer`, `AudioParam`, `PeriodicWave`, `AudioListener`, every node but the worklet and script ones; `Audio` / `<audio>` playback | JS over `__screenkit.audio` (a native audio graph and decoders) and `__screenkit.media` (see "Audio") |
+| Storage | `Storage`, `localStorage` (persistent), `sessionStorage` | JS over `__screenkit.storage` (see "Storage") |
 | Page Visibility | `document.visibilityState`, `document.hidden`, `visibilitychange` | JS, from the lifecycle (`pause`/`resume`) |
 | Video | `HTMLMediaElement`, `HTMLVideoElement`, `HTMLAudioElement` (plays nothing), `MediaError`, `TimeRanges`, `TextTrack`, `TextTrackList`, `TextTrackCue`, `VTTCue`, `TrackEvent`, `VideoPlaybackQuality` | JS over `__screenkit.media` (the platform's player; see "Video") |
 | Instances | `HTMLIFrameElement`, `window.postMessage`, `MessageEvent` with `source`, `structuredClone`, `window.parent`/`top`/`frames`/`length`, `element.focus()`, `window` `pause`/`resume` | JS over `__screenkit.instances` (a second runtime; see "Instances") |
@@ -785,6 +786,40 @@ build machine's `ffmpeg` (`tests/net/media.mjs`: a two-variant HLS stream with a
 a live window, DASH, MP4, CENC DASH, a FairPlay-keyed playlist, a corrupt file) and a fake licence
 server that records what reached it -- one row per line of the spec's matrix, through the element
 and through the Shaka API, on macOS, Android and the Pi. No row reaches the public internet.
+
+## Storage
+
+`localStorage` and `sessionStorage`, with the WHATWG `Storage` interface: `length`, `key()`,
+`getItem()`, `setItem()`, `removeItem()`, `clear()`, and named properties (`localStorage.score = 3`)
+through a `Proxy`.
+
+`localStorage` **persists on the device** through `__screenkit.storage` (`bindings/Storage.h`):
+
+| Platform | Where |
+|---|---|
+| tvOS, macOS | `NSUserDefaults`, key `ScreenKit.localStorage.<app id>`. A tvOS app has no lasting files of its own, only caches the system may purge, so the defaults database is what survives. |
+| Android TV, Fire TV | a file in the app's private data directory (`SDL_GetPrefPath`) |
+| Linux, Batocera | a file under `$XDG_DATA_HOME` (`SDL_GetPrefPath`) |
+
+- **One store per app:** the store is keyed by the `id` in the package manifest. `screenkit bundle`
+  writes the `id` from `package.json`'s `name`, folded to `[A-Za-z0-9._-]`. A page from a dev
+  server is keyed by that server's host, so development never touches the installed app's store.
+- **Writes:** the whole store is written on every change, file stores to a temporary file renamed
+  into place. A write either lands whole or leaves the previous store.
+- **Quota:** a store holds at most 5 M characters (keys plus values), or 256 K on tvOS, whose
+  defaults database is small. Past that, `setItem` throws `QuotaExceededError` and changes nothing.
+  So does a write the platform refuses.
+- **`sessionStorage`:** the same interface, in memory, for the runtime's life.
+- **Sandboxed `<iframe>`s:** one without `allow-storage` has no `localStorage`; reading it throws
+  `SecurityError`, as in a browser.
+- **Not provided:** the cross-document `storage` event, because a runtime has one document.
+
+**Proven by:**
+- `storage-local`: persistence across runtimes, named properties, the quota, `clear`.
+- `storage-sandboxed`.
+- `storage-user-defaults`: the Apple backend itself.
+- `SCREENKIT_STORAGE_DIR` points the file backend at a directory of the row's own, so the suite never
+  touches a real store.
 
 ## Audio
 

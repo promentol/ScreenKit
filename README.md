@@ -64,7 +64,7 @@ macOS today, with Linux and Windows under construction (see below).
   - **Graphics:** WebGL, WebGL2 and Canvas2D (text, images, pixels).
   - **Input:** keyboard and TV remote events, and the Gamepad API with rumble.
   - **Network:** `fetch`, `XMLHttpRequest`, `WebSocket` and `EventSource`.
-  - **Storage:** `localStorage`.
+  - **Storage:** `localStorage`, persistent on the device (`NSUserDefaults` on Apple TV, the app's private files on Android TV and Linux), and `sessionStorage`.
   - **Timing:** `requestAnimationFrame`, timers and `performance`.
   - **Data:** `URL`, `TextEncoder`/`TextDecoder`, `Blob`, `crypto.getRandomValues` and `structuredClone`.
   - **Media:** `<video>` and `<audio>` through the platform's player, and Web Audio: the full node graph (oscillators, filters, delays, compressor, convolver, analyser, panner), sample-accurate automation, `OfflineAudioContext`, `decodeAudioData` for WAV, MP3 and Ogg Vorbis.

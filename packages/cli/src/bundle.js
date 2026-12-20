@@ -96,7 +96,25 @@ export function parseRuntimeVersion(text, file = 'runtime/VERSION') {
 }
 
 /**
- * @param {{ dist?: string, out?: string, cwd?: string, log?: (line: string) => void }} [options]
+ * The app's identity, which keys its localStorage on the device: package.json's
+ * name, folded to [A-Za-z0-9._-] (`@acme/tv-app` is `acme.tv-app`), else the
+ * directory's name. Changing it gives the app a fresh, empty store.
+ * @param {string} cwd
+ */
+export function appId(cwd) {
+  let name = ''
+  try {
+    name = JSON.parse(readFileSync(join(cwd, 'package.json'), 'utf8')).name || ''
+  } catch {
+    /* no package.json: the directory names it */
+  }
+  if (!name) name = basename(resolve(cwd))
+  const id = String(name).replace(/^@/, '').replace(/\//g, '.').replace(/[^A-Za-z0-9._-]/g, '-').slice(0, 200)
+  return /^[.]+$/.test(id) || id === '' ? 'app' : id
+}
+
+/**
+ * @param {{ dist?: string, out?: string, cwd?: string, log?: (line: string) => void, id?: string }} [options]
  * @returns {{ out: string, manifest: object }}
  */
 export function bundle({
@@ -105,6 +123,7 @@ export function bundle({
   cwd = process.cwd(),
   log = () => {},
   spidermonkey = '',
+  id = '',
 } = {}) {
   if (spidermonkey && !SPIDERMONKEY_MODES.includes(spidermonkey)) {
     throw new BundleError(`--spidermonkey takes ${SPIDERMONKEY_MODES.join(', ')}, not "${spidermonkey}"`)
@@ -178,6 +197,7 @@ export function bundle({
     }
     const manifest = {
       format: PACKAGE_FORMAT,
+      id: id || appId(cwd),
       runtimeVersion: version,
       hermesBytecodeVersion,
       entry: ENTRY,
