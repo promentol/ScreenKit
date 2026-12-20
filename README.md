@@ -34,24 +34,6 @@ brings it to screens those tools don't reach.
 
 ScreenKit is built for two kinds of developers.
 
-### 📺 Lightning.js developers: TV apps
-
-You build streaming apps, launchers and 10-foot UIs with [Lightning](https://lightningjs.io), and
-you're tired of every TV's browser being slower, older or different. ScreenKit runs your Lightning
-or Blits app as a native app with the same code. It ships to Apple TV, where there is no browser at
-all, and to Android TV and Fire TV without a WebView.
-
-> 🤝 **Free onboarding and support.** Do you have a Lightning app (Lightning 3, Blits, or
-> [Solid TV](https://solidtv.dev)) that you want to launch on Apple TV
-> and Android TV? We'll help you get it there for free, from the first build to the store release.
-> [Get in touch](https://github.com/promentol).
-
-- **UI:** [Lightning 3](https://lightningjs.io), [Blits](https://lightningjs.io/blits) and [Solid TV](https://solidtv.dev), which are WebGL-native and focus-driven. The DOM shim is measured against their bundles (`examples/lightning3-blits`, `examples/solidtv-hello`).
-- **Video:** a real `<video>` element backed by the platform's own player: AVPlayer on Apple TV, Media3 ExoPlayer on Android TV and Fire TV, and libvlc on Linux. It does direct play beneath the canvas, with HDR where the platform has it.
-- **DRM:** FairPlay on Apple; Widevine and ClearKey on Android. `@screenkit/shaka` mirrors Shaka Player's API, so existing Shaka code runs unmodified.
-- **Platform networking:** `fetch`, XHR, WebSocket and EventSource run on NSURLSession or OkHttp, with HTTP/2 and the system trust store.
-- **Multiple apps:** `<iframe>` hosts another package in its own runtime, so a launcher can embed apps and games.
-
 ### 🎮 HTML5 game developers: games
 
 You make games with PixiJS, Phaser or another WebGL engine, and you want them on a TV, a console,
@@ -76,6 +58,24 @@ ScreenKit runs your game's build as it is, played with a gamepad, remote or keyb
 Games get WebGL and WebGL2, a software Canvas2D subset for text and sprites, the Gamepad API,
 Web Audio for sound, and `localStorage` for saves. The same package that runs on a TV also runs as a desktop game on
 macOS today, with Linux and Windows under construction (see below).
+
+### 📺 Lightning.js developers: TV apps
+
+You build streaming apps, launchers and 10-foot UIs with [Lightning](https://lightningjs.io), and
+you're tired of every TV's browser being slower, older or different. ScreenKit runs your Lightning
+or Blits app as a native app with the same code. It ships to Apple TV, where there is no browser at
+all, and to Android TV and Fire TV without a WebView.
+
+> 🤝 **Free onboarding and support.** Do you have a Lightning app (Lightning 3, Blits, or
+> [Solid TV](https://solidtv.dev)) that you want to launch on Apple TV
+> and Android TV? We'll help you get it there for free, from the first build to the store release.
+> [Get in touch](https://github.com/promentol).
+
+- **UI:** [Lightning 3](https://lightningjs.io), [Blits](https://lightningjs.io/blits) and [Solid TV](https://solidtv.dev), which are WebGL-native and focus-driven. The DOM shim is measured against their bundles (`examples/lightning3-blits`, `examples/solidtv-hello`).
+- **Video:** a real `<video>` element backed by the platform's own player: AVPlayer on Apple TV, Media3 ExoPlayer on Android TV and Fire TV, and libvlc on Linux. It does direct play beneath the canvas, with HDR where the platform has it.
+- **DRM:** FairPlay on Apple; Widevine and ClearKey on Android. `@screenkit/shaka` mirrors Shaka Player's API, so existing Shaka code runs unmodified.
+- **Platform networking:** `fetch`, XHR, WebSocket and EventSource run on NSURLSession or OkHttp, with HTTP/2 and the system trust store.
+- **Multiple apps:** `<iframe>` hosts another package in its own runtime, so a launcher can embed apps and games.
 
 ---
 
