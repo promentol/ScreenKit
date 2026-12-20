@@ -83,7 +83,7 @@ Frame-rate comparisons are still to be re-measured, because the Pi was throttled
 ## Supported platforms
 
 ScreenKit is pre-1.0. ✅ means a target is built and tested in this repo. 🚧 means it is under construction or
-not yet fully verified. 📋 means it is planned and in the works. 🔍 means it is under consideration. Check
+not yet fully verified. 📋 means it is planned and in the works. 🔍 means it is under consideration. 🔒 means it is handled privately. Check
 [`deferred-work.md`](_bmad-output/implementation-artifacts/deferred-work.md) before you rely on a
 target you have not tried yourself.
 
@@ -99,8 +99,8 @@ Samsung Tizen, LG webOS and VIDAA aren't planned: they already run HTML5 apps ou
 
 ### Linux-based gaming OSes
 
-Retro consoles, handhelds and single-board computers, from Raspberry Pi boxes to Anbernic, TrimUI
-and Steam Deck. ScreenKit ships a native Linux binary, so it only targets OSes that can run native
+Retro consoles, handhelds and single-board computers, from Raspberry Pi boxes to Anbernic and
+TrimUI handhelds. ScreenKit ships a native Linux binary, so it only targets OSes that can run native
 Linux apps. Most handheld firmwares get those through [PortMaster](https://portmaster.games), the
 ports installer that runs on [40+ Linux handhelds](https://portmaster.games/installation/supported-handhelds/).
 
@@ -117,7 +117,6 @@ ports installer that runs on [40+ Linux handhelds](https://portmaster.games/inst
 | **UnofficialOS** | 📋 | PortMaster |
 | **TheRA** | 📋 | PortMaster |
 | **TrimUI** firmware (Brick, Smart Pro) | 📋 | PortMaster |
-| **[SteamOS](https://store.steampowered.com/steamos)** | 🔍 | Native Linux apps; PortMaster through RetroDECK; follows from the Linux desktop host |
 | **[Bazzite](https://bazzite.gg)** | 🔍 | Fedora-based; native Linux apps |
 | **[ChimeraOS](https://chimeraos.org)** | 🔍 | Arch-based; native Linux apps |
 | **[Nobara](https://nobaraproject.org)** | 🔍 | Fedora-based; native Linux apps |
@@ -132,9 +131,22 @@ emulator cores, not native Linux apps.
 
 ### Game consoles
 
-Xbox, PlayStation and Nintendo Switch ports depend on licensed platform SDKs that are under NDA,
-so they are not part of this public repository. If you are a licensed developer for one of these
-consoles, [contact us privately](https://github.com/promentol).
+| Console | Status | Notes |
+|---|---|---|
+| **PlayStation 5** | 🔒 | Private: [contact us](https://github.com/promentol) |
+| **Xbox Series X\|S** | 🔒 | Private: [contact us](https://github.com/promentol) |
+| **Nintendo Switch** | 🔒 | Private: [contact us](https://github.com/promentol) |
+| **Steam Deck** (Valve) | 🚧 | Through Linux (SteamOS) |
+| **ROG Ally** (ASUS) | 🚧 | Through Windows, or Linux (SteamOS, Bazzite) |
+| **Claw** (MSI) | 🚧 | Through Windows, or Linux (Bazzite) |
+| **Legion Go** (Lenovo) | 🚧 | Through Windows, or Linux (SteamOS on the Legion Go S, Bazzite) |
+
+🔒 PlayStation, Xbox and Nintendo ports depend on licensed platform SDKs that are under NDA, so they
+are not part of this public repository. If you are a licensed developer for one of these consoles,
+contact us privately.
+
+The handheld gaming PCs need no port of their own. They run the same desktop hosts as any PC: the
+Linux host (🚧) and the Windows host (🚧, under construction). Their status follows those hosts.
 
 ### Desktop (games)
 
