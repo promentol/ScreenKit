@@ -193,6 +193,9 @@ target you have not tried yourself.
 | **Android TV / Google TV** | ✅ | Chromecast with Google TV and other sticks; ARMv7 and ARM64 |
 | **Amazon Fire TV** | 🚧 | The Android host; cold start on a real Fire TV not yet measured |
 
+> 🤝 **Free onboarding and support.** Launching a Lightning, Blits or Solid TV app on Apple TV, Android TV
+> or Fire TV? We'll help you get it there for free. [Get in touch](https://github.com/promentol).
+
 Samsung Tizen, LG webOS and VIDAA aren't planned: they already run HTML5 apps out of the box.
 
 ### Linux-based gaming OSes
@@ -233,6 +236,9 @@ ports installer that runs on [40+ Linux handhelds](https://portmaster.games/inst
 | **spruceOS** | 🔍 | Miyoo A30 / Flip; PortMaster support not confirmed |
 | **NextUI** | 🔍 | TrimUI Brick and Smart Pro; native apps as paks |
 
+> 🤝 **Free onboarding and support.** Want your HTML5 game on Batocera, or as a PortMaster port on
+> retro handhelds? We'll help you port it and ship it, for free. [Get in touch](https://github.com/promentol).
+
 **Not supported:** [Lakka](https://www.lakka.tv) and [Recalbox](https://www.recalbox.com). They run
 emulator cores, not native Linux apps.
 
@@ -252,6 +258,9 @@ desktop host under **Desktop** below.
 | **Claw** (MSI) | 🚧 | Through Windows, or Linux (Bazzite) |
 | **Legion Go** (Lenovo) | 🚧 | Through Windows, or Linux (SteamOS on the Legion Go S, Bazzite) |
 
+> 🤝 **Free onboarding and support.** Bringing an HTML5 game to Steam Deck, ROG Ally, Claw, Legion Go
+> or SHIELD TV? We'll help you port it and ship it, for free. [Get in touch](https://github.com/promentol).
+
 🔒 PlayStation, Xbox and Nintendo ports depend on licensed platform SDKs that are under NDA, so they
 are not part of this public repository. If you are a licensed developer for one of these consoles,
 contact us privately.
@@ -266,6 +275,9 @@ Linux host (🚧) and the Windows host (🚧, under construction). Their status 
 | **macOS** | ✅ | Windowed host; also the fastest dev loop (`screenkit run macos`) |
 | **Linux** | 🚧 | The Batocera host on desktop distributions |
 | **Windows** | 🚧 | Under construction: SDL3 + ANGLE (Direct3D 11) |
+
+> 🤝 **Free onboarding and support.** Shipping your HTML5 game as a native desktop app on macOS, Linux
+> or Windows instead of Electron? We'll help you port it and ship it, for free. [Get in touch](https://github.com/promentol).
 
 ### Compared with Electron on Linux
 
