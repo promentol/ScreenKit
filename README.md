@@ -26,7 +26,7 @@ all, and to Android TV and Fire TV without a WebView.
 > [Get in touch](https://github.com/promentol).
 
 - **UI:** [Lightning 3](https://lightningjs.io) and [Blits](https://lightningjs.io/blits), which are WebGL-native and focus-driven. The DOM shim is measured against their bundles.
-- **Video:** a real `<video>` element backed by AVPlayer, Media3 ExoPlayer or libvlc. It does direct play beneath the canvas, with HDR where the platform has it.
+- **Video:** a real `<video>` element backed by the platform's own player: AVPlayer on Apple TV, Media3 ExoPlayer on Android TV and Fire TV, and libvlc on Linux. It does direct play beneath the canvas, with HDR where the platform has it.
 - **DRM:** FairPlay on Apple; Widevine and ClearKey on Android. `@screenkit/shaka` mirrors Shaka Player's API, so existing Shaka code runs unmodified.
 - **Platform networking:** `fetch`, XHR, WebSocket and EventSource run on NSURLSession or OkHttp, with HTTP/2 and the system trust store.
 - **Multiple apps:** `<iframe>` hosts another package in its own runtime, so a launcher can embed apps and games.
@@ -71,7 +71,7 @@ macOS today, with Linux and Windows under construction (see below).
 - 📱 **ScreenKit Go**, in the spirit of Expo Go. Install it on the TV once; it finds your dev server on the LAN, and the remote's Menu key opens a dev menu.
 - 🚀 **Fast start-up.** JavaScript is compiled to bytecode at build time, so the device never parses source. **Hermes** interprets that bytecode, and **SpiderMonkey** JIT-compiles the hot code where the platform allows it.
 - 🎮 **WebGL on the metal.** WebGL and WebGL2 run on the GPU through SDL3, with ANGLE on Apple. Lightning, Blits, PixiJS and Phaser run as they are.
-- 🎬 **Real video, with DRM.** `<video>` plays through AVPlayer, ExoPlayer or libvlc, with FairPlay and Widevine. A Shaka Player–compatible API is included.
+- 🎬 **Real video, with DRM.** `<video>` plays through the platform's own player: AVPlayer on Apple TV, ExoPlayer on Android TV, libvlc on Linux. FairPlay and Widevine are supported. A Shaka Player–compatible API is included.
 - 🌐 **The web APIs you use.** `fetch`, XHR, WebSocket, EventSource, `localStorage`, timers and `requestAnimationFrame` are all there, on each platform's own network stack.
 - 🪶 **Small.** One process and tens of megabytes of memory, not a bundled Chromium.
 
