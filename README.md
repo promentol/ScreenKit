@@ -1,6 +1,6 @@
 # ScreenKit
 
-**JavaScript for TV sticks and game consoles.**
+**JavaScript for TV sticks, game consoles and Linux gaming handhelds.**
 
 ScreenKit runs an ordinary web build on hardware that has no browser worth shipping on. Build with
 Vite and a WebGL engine you already use. ScreenKit runs the result natively, with no WebView:
@@ -63,18 +63,24 @@ target you have not tried yourself.
 | **Amazon Fire TV** | 🚧 | The Android host; cold start on a real Fire TV not yet measured |
 | Samsung Tizen, LG webOS, VIDAA | 📋 | |
 
-### Game consoles
+### Linux-based gaming OSes
+
+Retro consoles, handhelds and single-board computers, from Raspberry Pi boxes to Anbernic- and
+Miyoo-class handhelds.
 
 | Platform | Status | Notes |
 |---|---|---|
-| **Raspberry Pi retro consoles** ([Batocera](https://batocera.org)) | ✅ | Embedded Linux, Wayland (sway), libvlc |
-| **Steam Deck** (SteamOS) | 📋 | Follows from the Linux desktop host |
-| **Xbox** (Series X\|S, One) | 📋 | Needs the platform SDK |
-| **PlayStation 5** | 📋 | Needs the licensed platform SDK |
-| **Nintendo Switch** | 📋 | Needs the licensed platform SDK |
+| **[Batocera](https://batocera.org)** | ✅ | Raspberry Pi; Wayland (sway), libvlc (`tools/batocera/pi.sh`) |
+| **[PortMaster](https://portmaster.games)** | 📋 | Ship a ScreenKit game as a port to every handheld OS PortMaster supports |
+| **[ROCKNIX](https://rocknix.org)**, **[Knulli](https://knulli.org)**, **muOS**, **ArkOS** | 📋 | Handheld firmwares, mostly reached through PortMaster |
+| **[Recalbox](https://www.recalbox.com)**, **[RetroPie](https://retropie.org.uk)**, **[Lakka](https://www.lakka.tv)** | 📋 | Same Linux host as Batocera |
+| **SteamOS** (Steam Deck) | 📋 | Follows from the Linux desktop host |
 
-Console SDKs are under NDA, so those ports will live outside this public repository. The package
-format and the JavaScript surface stay the same.
+### Game consoles
+
+Xbox, PlayStation and Nintendo Switch ports depend on licensed platform SDKs that are under NDA,
+so they are not part of this public repository. If you are a licensed developer for one of these
+consoles, [contact us privately](https://github.com/promentol).
 
 ### Desktop (games)
 
