@@ -1,0 +1,157 @@
+// ScreenKit as an Android library: the AAR an app's generated Gradle project
+// (`screenkit prebuild android`, packages/cli/src/gradle.js) links, as an
+// Expo app links React Native's prebuilt AARs. It is the host app module
+// (../app) without an app in it: the same Java (dev.screenkit.host,
+// .net, .media), the same resources, the same native build of
+// runtime/CMakeLists.txt, and the DOM shim prelude in its assets. The app's
+// package, identity, manifest and images are the app project's.
+//
+//   ./gradlew :screenkit:assembleRelease -Pscreenkit.abis=arm64-v8a,armeabi-v7a,x86_64
+//
+// The prebuilt Hermes and SDL AARs are compile-time dependencies here and are
+// not inside this AAR: the app project lists them itself (files() carries no
+// transitive dependencies), with fbjni, OkHttp and Media3.
+import groovy.json.JsonSlurper
+
+import javax.inject.Inject
+
+plugins {
+    id 'com.android.library'
+}
+
+def repoRoot = rootProject.file('../..')
+def prebuiltsManifest = new JsonSlurper().parse(new File(repoRoot, 'tools/prebuilts/manifest.json'))
+def prebuilts = System.getenv('SCREENKIT_PREBUILTS') ?: "${System.getProperty('user.home')}/.screenkit/prebuilts"
+def androidCache = { String dep -> "${prebuilts}/${dep}/${prebuiltsManifest[dep].version}/android" }
+def prebuiltAars = [
+    file("${androidCache('hermes')}/${prebuiltsManifest.hermes.android.asset}"),
+    file("${androidCache('sdl3')}/${prebuiltsManifest.sdl3.android.aar}"),
+    file("${androidCache('sdl3_ttf')}/${prebuiltsManifest.sdl3_ttf.android.aar}"),
+]
+def screenkitAbis = providers.gradleProperty('screenkit.abis')
+    .map { it.split(',').collect { it.trim() }.findAll { it } }
+    .getOrElse(['arm64-v8a', 'armeabi-v7a', 'x86_64'])
+
+android {
+    namespace = 'dev.screenkit.host'
+    compileSdk = 35
+    ndkVersion = '27.3.13750724'
+
+    defaultConfig {
+        minSdk = 24
+        // The app module's flag; a library build is never ScreenKit Go.
+        buildConfigField 'boolean', 'SCREENKIT_GO', 'false'
+        ndk { abiFilters(*screenkitAbis) }
+        externalNativeBuild {
+            cmake {
+                arguments '-DANDROID_STL=c++_shared',
+                          '-DANDROID_SUPPORT_FLEXIBLE_PAGE_SIZES=ON',
+                          '-DSCREENKIT_BUILD_TESTS=OFF',
+                          '-DCMAKE_WARN_DEPRECATED=OFF',
+                          '-DCMAKE_BUILD_TYPE=RelWithDebInfo',
+                          "-DSCREENKIT_PREBUILTS=${prebuilts}",
+                          '-DSCREENKIT_DEV_CLIENT=OFF'
+                targets 'screenkit'
+            }
+        }
+        consumerProguardFiles '../app/proguard-rules.pro'
+    }
+
+    externalNativeBuild {
+        cmake { path = file('../../CMakeLists.txt') }
+    }
+
+    sourceSets {
+        main {
+            java.srcDirs = ['../app/src/main/java']
+            res.srcDirs = ['../app/src/main/res']
+        }
+    }
+
+    buildFeatures {
+        prefab = true
+        buildConfig = true
+    }
+
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_11
+        targetCompatibility = JavaVersion.VERSION_11
+    }
+
+    buildTypes {
+        release { minifyEnabled = false }
+    }
+
+    packaging {
+        jniLibs {
+            pickFirsts.addAll(['**/libc++_shared.so', '**/libhermesvm.so', '**/libfbjni.so',
+                               '**/libSDL3.so', '**/libSDL3_ttf.so', '**/libjsi.so'])
+        }
+    }
+
+    lint {
+        abortOnError = false
+        checkReleaseBuilds = false
+    }
+}
+
+dependencies {
+    // compileOnly: Prefab and javac read them here, and they stay out of this
+    // AAR (AGP refuses to bundle local AARs); the app project packages them.
+    compileOnly files(prebuiltAars)
+    implementation 'com.facebook.fbjni:fbjni:0.7.0'
+    implementation 'com.facebook.soloader:nativeloader:0.10.5'
+    implementation 'com.squareup.okhttp3:okhttp:4.12.0'
+    def media3 = '1.9.4'
+    implementation "androidx.media3:media3-exoplayer:${media3}"
+    implementation "androidx.media3:media3-exoplayer-hls:${media3}"
+    implementation "androidx.media3:media3-exoplayer-dash:${media3}"
+}
+
+// The prelude, compiled into assets/screenkit/dom-shim.hbc as the app module
+// does; the app project adds assets/screenkit/app.skpkg beside it.
+abstract class ScreenkitPrelude extends DefaultTask {
+    @InputFile abstract RegularFileProperty getDomShim()
+    @InputFile abstract RegularFileProperty getFetchScript()
+    @InputFile abstract RegularFileProperty getPrebuiltsManifest()
+    @OutputDirectory abstract DirectoryProperty getOutputDir()
+    @Inject abstract ExecOperations getExec()
+
+    @TaskAction
+    void generate() {
+        def out = new File(outputDir.get().asFile, 'screenkit')
+        out.deleteDir()
+        out.mkdirs()
+        def hermesc = new ByteArrayOutputStream()
+        def log = new ByteArrayOutputStream()
+        def found = exec.exec {
+            commandLine 'node', fetchScript.get().asFile.path, '--hermesc'
+            standardOutput = hermesc
+            errorOutput = log
+            ignoreExitValue = true
+        }
+        if (found.exitValue != 0) throw new GradleException("fetch.mjs --hermesc failed:\n${log}")
+        def output = new ByteArrayOutputStream()
+        def result = exec.exec {
+            commandLine hermesc.toString().trim(), '-emit-binary', '-O', '-Xes6-block-scoping',
+                        '-out', new File(out, 'dom-shim.hbc').path, domShim.get().asFile.path
+            standardOutput = output
+            errorOutput = output
+            ignoreExitValue = true
+        }
+        if (result.exitValue != 0) throw new GradleException("hermesc on dom-shim.js failed:\n${output}")
+    }
+}
+
+def screenkitPrelude = tasks.register('screenkitPrelude', ScreenkitPrelude) {
+    domShim = new File(repoRoot, 'runtime/js/dom-shim.js')
+    fetchScript = new File(repoRoot, 'tools/prebuilts/fetch.mjs')
+    getPrebuiltsManifest().set(new File(repoRoot, 'tools/prebuilts/manifest.json'))
+    outputDir = layout.buildDirectory.dir('generated/screenkit/assets')
+}
+
+androidComponents {
+    onVariants(selector().all()) { variant ->
+        variant.sources.assets?.addGeneratedSourceDirectory(screenkitPrelude, { it.outputDir })
+    }
+}

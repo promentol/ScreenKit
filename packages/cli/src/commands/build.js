@@ -3,7 +3,8 @@
 // screenkit build <platform> -- the same, then that package inside the
 // platform's native host, with the app's identity, icons and splash screen
 // (src/config.js, src/assets/) and its engine (src/engines.js):
-//   android   an APK or App Bundle for the ABIs asked for (src/android.js)
+//   android   an APK or App Bundle for the ABIs asked for, through the app's
+//             Gradle project (screenkit prebuild android, src/gradle.js)
 //   macos     a Mac app, universal arm64 + x86_64 (src/apple.js)
 //   tvos, ios through the app's Xcode project (screenkit prebuild, src/xcode.js):
 //             an .app for the simulator, or an archive and an .ipa (EAS Build's, locally)
@@ -11,10 +12,10 @@
 //             PortMaster port or a Flatpak (src/linux.js)
 //   windows   a folder and zip around a Windows host build (src/windows.js)
 
-import { cpSync, mkdirSync, rmSync } from 'node:fs'
+import { cpSync, existsSync, mkdirSync, rmSync } from 'node:fs'
 import { join, resolve } from 'node:path'
 
-import { ABI_TARGETS, DEFAULT_ABIS, androidConfig, buildAndroid, parseAbis } from '../android.js'
+import { ABI_TARGETS, DEFAULT_ABIS, abisIn, androidConfig, parseAbis } from '../android.js'
 import { MACOS_ARCHES, buildMacos, parseArches } from '../apple.js'
 import { EXPORT_METHODS, archiveAndExport, buildApp, prebuild, profileName } from '../xcode.js'
 import { LINUX_ARCHES, buildLinux, parseFormats } from '../linux.js'
@@ -25,7 +26,8 @@ import { DEFAULT_OUT, bundle } from '../bundle.js'
 import { detectBundler } from '../bundlers/detect.js'
 import { adapterFor } from '../bundlers/index.js'
 import { describeEngine, resolveEngine } from '../engines.js'
-import { UsageError } from '../errors.js'
+import { CliError, UsageError } from '../errors.js'
+import { buildAndroidApp as gradleBuild, prebuildAndroid } from '../gradle.js'
 
 export const BUILD_PLATFORMS = ['android', 'macos', 'tvos', 'ios', 'linux', 'windows']
 
@@ -52,7 +54,8 @@ export const USAGE = `usage: screenkit build [--root <dir>] [--bundler <name>] [
   --icon <png>        square, 1024x1024 (default: screenkit.icon; else the app's initial)
   --splash <png>      2732x2732, centre-cropped to each screen (default: screenkit.splash)
 
-  android: the package inside the Android host, as an APK (or --aab, an App Bundle)
+  android: through the app's Gradle project in <app>/android (screenkit prebuild), an APK
+  (or --aab, an App Bundle)
   --abi <list>        comma-separated: arm64-v8a, armeabi-v7a, x86_64 (default: ${DEFAULT_ABIS.join(',')})
   --release           a release build, minified; signed with --keystore, else unsigned
   --aab               an App Bundle (.aab) for Google Play, rather than an APK
@@ -61,6 +64,7 @@ export const USAGE = `usage: screenkit build [--root <dir>] [--bundler <name>] [
   --keystore <path>   sign the release with this keystore, and --key-alias <alias>;
                       passwords from SCREENKIT_KEYSTORE_PASSWORD (and SCREENKIT_KEY_PASSWORD)
   --android-out <dir> where the APK or .aab goes (default: dist-android)
+  --clean             make the Gradle project anew first (screenkit prebuild android --clean)
 
   macos: a Mac app in dist-macos/<name>.app, universal unless --arch says otherwise
   --arch <list>       arm64, x86_64 (default: both, joined into one app)
@@ -155,14 +159,35 @@ async function buildAndroidApp(root, values, flags, overrides) {
   const config = androidConfig(root, overrides)
   const abis = parseAbis(values.abi ?? config.platformConfig.abis)
   announceEngine(abis.map((abi) => resolveEngine('android', ABI_TARGETS[abi].replace('android-', ''), config.engine)))
-  const pkgDir = await buildPackage({ root, bundler: values.bundler, mode: values.mode, out: values.out })
-  const { appId, name, versionName, versionCode } = config
-  buildAndroid({
-    root, pkgDir, abis, identity: { appId, name, versionName, versionCode }, config,
-    release: !!flags.release, aab: !!flags.aab,
-    keystore: values.keystore ? resolve(values.keystore) : undefined, keyAlias: values['key-alias'],
-    out: values['android-out'] ?? 'dist-android',
-  })
+  const release = !!flags.release
+  const aab = !!flags.aab
+  const keystore = values.keystore ? resolve(values.keystore) : undefined
+  const keyAlias = values['key-alias']
+  if (keystore) {
+    if (!existsSync(keystore)) throw new CliError(`no keystore at ${keystore}`)
+    if (!keyAlias) throw new UsageError('--keystore needs --key-alias')
+    if (!process.env.SCREENKIT_KEYSTORE_PASSWORD) {
+      throw new CliError('SCREENKIT_KEYSTORE_PASSWORD is not set: the keystore password is read from the ' +
+                         'environment, never from the command line')
+    }
+  }
+  // Everything is checked; now the slow part, through the app's Gradle project.
+  await buildPackage({ root, bundler: values.bundler, mode: values.mode, out: values.out })
+  const paths = prebuildAndroid({ root, config, abis, clean: !!flags.clean, out: values.out })
+  const built = gradleBuild({ paths, release, aab, keystore, keyAlias })
+  const outDir = resolve(root, values['android-out'] ?? 'dist-android')
+  mkdirSync(outDir, { recursive: true })
+  const kind = release ? (keystore || aab ? 'release' : 'release-unsigned') : 'debug'
+  const target = join(outDir, `${config.appId}-${config.versionName}-${kind}.${aab ? 'aab' : 'apk'}`)
+  cpSync(built, target)
+  const inside = abisIn(target)
+  const missing = abis.filter((abi) => !inside.includes(abi))
+  if (missing.length) throw new CliError(`${target} is missing ${missing.join(', ')} (it has ${inside.join(', ') || 'none'})`)
+  console.log(`[screenkit] ${aab ? 'app bundle' : 'apk'}: ${target}`)
+  console.log(`[screenkit] ABIs: ${inside.join(', ')}`)
+  if (release && !keystore && !aab) {
+    console.log('[screenkit] unsigned: sign it before installing (apksigner), or pass --keystore and --key-alias')
+  }
   return 0
 }
 

@@ -21,3 +21,5 @@ dependencyResolutionManagement {
 
 rootProject.name = 'screenkit-android'
 include ':app'
+// The runtime as an AAR, for apps' generated projects (screenkit prebuild android).
+include ':screenkit'

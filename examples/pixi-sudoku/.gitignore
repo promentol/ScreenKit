@@ -9,3 +9,6 @@ dist-windows/
 
 # screenkit prebuild tvos (regenerate with screenkit prebuild tvos --clean)
 /tvos
+
+# screenkit prebuild android (regenerate with screenkit prebuild android --clean)
+/android
