@@ -54,5 +54,10 @@ The commands are "like capacitor/expo".
 - `packages/cli`: 94 tests, 91 pass, 0 fail (new: project generation, xcconfig, signing and export
   options, destination listing and picking, .gitignore).
 
-**Not verified:** `open` (xed), the Release simulator build, device run, archive and export (no signing
-identity on this Mac), iOS, and the bundling build phase when Run is pressed in Xcode.
+- The bundling build phase: xcodebuild without `SKIP_BUNDLING` ran `screenkit build` inside Xcode, and
+  the embedded `app.skpkg` matched the rebuilt package file for file (`diff -rq`).
+- `screenkit build tvos`: a Release `dist-tvos/Sudoku-simulator.app` that passes `codesign -v`.
+  Installed and launched, it showed the menu with focus on Play.
+- `screenkit open tvos`: Xcode opened `Sudoku.xcodeproj` (checked with AppleScript).
+
+**Not verified:** device run, archive and export (this Mac has no signing identity), and iOS.
