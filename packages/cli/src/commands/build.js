@@ -5,15 +5,18 @@
 // (src/config.js, src/assets/) and its engine (src/engines.js):
 //   android   an APK or App Bundle for the ABIs asked for (src/android.js)
 //   macos     a Mac app, universal arm64 + x86_64 (src/apple.js)
-//   tvos, ios an .app for the simulator, or signed for a device with an .ipa (src/apple.js)
+//   tvos, ios through the app's Xcode project (screenkit prebuild, src/xcode.js):
+//             an .app for the simulator, or an archive and an .ipa (EAS Build's, locally)
 //   linux     x86_64, arm64, armhf, as a desktop tarball, a Batocera port, a
 //             PortMaster port or a Flatpak (src/linux.js)
 //   windows   a folder and zip around a Windows host build (src/windows.js)
 
-import { resolve } from 'node:path'
+import { cpSync, mkdirSync, rmSync } from 'node:fs'
+import { join, resolve } from 'node:path'
 
 import { ABI_TARGETS, DEFAULT_ABIS, androidConfig, buildAndroid, parseAbis } from '../android.js'
-import { MACOS_ARCHES, buildMacos, buildUikit, parseArches } from '../apple.js'
+import { MACOS_ARCHES, buildMacos, parseArches } from '../apple.js'
+import { EXPORT_METHODS, archiveAndExport, buildApp, prebuild, profileName } from '../xcode.js'
 import { LINUX_ARCHES, buildLinux, parseFormats } from '../linux.js'
 import { WINDOWS_ARCHES, buildWindows } from '../windows.js'
 import { appConfig } from '../config.js'
@@ -29,7 +32,7 @@ export const BUILD_PLATFORMS = ['android', 'macos', 'tvos', 'ios', 'linux', 'win
 export const USAGE = `usage: screenkit build [--root <dir>] [--bundler <name>] [--mode <mode>] [--out <package>]
        screenkit build android [--abi <abis>] [--release] [--aab] [android options]
        screenkit build macos [--arch arm64,x86_64] [--fullscreen]
-       screenkit build tvos|ios [--device --sign <identity> --profile <file>]
+       screenkit build tvos|ios [--device [--export-method <m>] [--team <id> | --sign <identity> --profile <file>]]
        screenkit build linux [--arch x86_64,arm64,armhf] [--format desktop,batocera,portmaster,flatpak] [--window]
        screenkit build windows --host <dir>
 
@@ -63,10 +66,18 @@ export const USAGE = `usage: screenkit build [--root <dir>] [--bundler <name>] [
   --arch <list>       arm64, x86_64 (default: both, joined into one app)
   --fullscreen        open fullscreen rather than in a window (screenkit.macos.fullscreen)
 
-  tvos, ios: an .app for the simulator in dist-<platform>/ (Hermes; Apple allows no JIT)
-  --device            for an Apple TV, iPhone or iPad: signed, plus an .ipa
-  --sign <identity>   the signing identity (security find-identity -p codesigning)
-  --profile <file>    the .mobileprovision for the app id
+  tvos, ios: through the app's Xcode project in <app>/tvos or ios (screenkit prebuild)
+                      Hermes only: Apple allows no JIT
+  (default)           a Release .app for the simulator, in dist-<platform>/
+  --device            xcodebuild archive, then -exportArchive: dist-<platform>/<Name>.xcarchive
+                      and dist-<platform>/<app id>-<version>.ipa
+  --export-method <m> app-store-connect (App Store, TestFlight), release-testing (ad hoc),
+                      debugging (development; the default) or enterprise (screenkit.<platform>.exportMethod)
+  --team <id>         automatic signing with this team (screenkit.<platform>.teamId)
+  --sign <identity>   manual signing instead (security find-identity -p codesigning)
+  --profile <file>    with --sign: the .mobileprovision for the app id
+  --configuration <c> the simulator build's: Release (the default) or Debug
+  --clean             make the Xcode project anew first (screenkit prebuild --clean)
 
   linux: in dist-linux/, the host built in Docker per CPU
   --arch <list>       x86_64, arm64, armhf (default: all three; screenkit.linux.arches)
@@ -84,8 +95,9 @@ export const USAGE = `usage: screenkit build [--root <dir>] [--bundler <name>] [
 
 export const OPTIONS = {
   values: ['--root', '--bundler', '--mode', '--out', '--abi', '--app-id', '--name', '--version-name',
-           '--version-code', '--keystore', '--key-alias', '--android-out', '--engine', '--icon', '--splash', '--arch', '--sign', '--profile', '--host', '--format'],
-  flags: ['--release', '--aab', '--fullscreen', '--device', '--window'],
+           '--version-code', '--keystore', '--key-alias', '--android-out', '--engine', '--icon', '--splash', '--arch', '--sign', '--profile', '--host', '--format',
+           '--team', '--export-method', '--configuration'],
+  flags: ['--release', '--aab', '--fullscreen', '--device', '--window', '--clean'],
 }
 
 /** Shared by build and run: returns the package directory. */
@@ -167,14 +179,33 @@ async function buildUikitApp(platform, root, values, flags, overrides) {
   const config = appConfig(root, platform, overrides)
   announceEngine([resolveEngine(platform, 'arm64', config.engine)])
   const device = !!flags.device
-  const signing = { identity: values.sign ?? config.platformConfig.signIdentity,
-                    profile: values.profile ? resolve(values.profile) : config.platformConfig.provisioningProfile }
-  if (device && (!signing.identity || !signing.profile)) {
-    throw new UsageError(`--device needs --sign <identity> and --profile <file.mobileprovision> ` +
-                         `(or screenkit.${platform}.signIdentity and provisioningProfile)`)
+  const method = values['export-method'] ?? config.platformConfig.exportMethod ?? 'debugging'
+  if (!EXPORT_METHODS.includes(method)) throw new UsageError(`--export-method: one of ${EXPORT_METHODS.join(', ')}`)
+  const team = values.team ?? config.platformConfig.teamId
+  const profile = values.profile ? resolve(values.profile) : config.platformConfig.provisioningProfile
+  const identity = values.sign ?? config.platformConfig.signIdentity
+  if (device && !team && !identity) {
+    throw new UsageError(`--device is signed: --team <id> for automatic signing (or screenkit.${platform}.teamId), ` +
+                         'or --sign <identity> --profile <file.mobileprovision> for manual signing')
   }
+  if (profile && !identity) throw new UsageError('--profile goes with --sign <identity>')
+  // Everything is checked; now the slow part.
+  const signing = identity ? { identity, profileName: profile ? profileName(profile) : undefined } : undefined
   const pkgDir = await buildPackage({ root, bundler: values.bundler, mode: values.mode, out: values.out })
-  buildUikit({ root, platform, pkgDir, config, device, ...signing })
+  const paths = prebuild({ root, platform, config, out: values.out, team, clean: !!flags.clean })
+  const outDir = resolve(root, `dist-${platform}`)
+  if (device) {
+    archiveAndExport({ platform, paths, config, outDir, method, team, signing })
+    return 0
+  }
+  const built = buildApp({ platform, paths, configuration: values.configuration ?? 'Release', device: false })
+  mkdirSync(outDir, { recursive: true })
+  const app = join(outDir, `${config.name}-simulator.app`)
+  rmSync(app, { recursive: true, force: true })
+  cpSync(built, app, { recursive: true, verbatimSymlinks: true })
+  console.log(`[screenkit] app: ${app} (from ${pkgDir})`)
+  console.log(`[screenkit] run it: screenkit run ${platform}, or xcrun simctl install booted "${app}" && ` +
+              `xcrun simctl launch booted ${config.appId}`)
   return 0
 }
 

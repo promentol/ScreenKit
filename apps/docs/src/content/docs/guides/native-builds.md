@@ -11,11 +11,32 @@ host: a build only adds a package, an identity and images to it.
 |---|---|---|
 | `screenkit build android` | an APK or (`--aab`) App Bundle for arm64-v8a, armeabi-v7a and x86_64 | ✅ run on a Chromecast with Google TV |
 | `screenkit build macos` | a universal Mac app (arm64 + x86_64) with everything inside | ✅ arm64 run; the universal join is new |
-| `screenkit build tvos`, `ios` | an `.app` for the simulator, or signed for a device with an `.ipa` | 🚧 new |
+| `screenkit build tvos`, `ios` | through a generated Xcode project: an `.app` for the simulator, or an `.xcarchive` and an `.ipa` for a device or the App Store | ✅ tvOS simulator run; device and export new |
 | `screenkit build linux` | per CPU (x86_64, arm64, armhf): a desktop tarball with an installer, a Batocera port, a PortMaster port, or a Flatpak | 🚧 new, built in Docker |
 | `screenkit build windows --host <dir>` | a folder and `.zip` around a Windows host build | 🚧 the Windows host is not written yet |
 
 The [CLI reference](/reference/cli/) lists every option.
+
+## Apple TV and iOS: the Expo way
+
+tvOS and iOS work like Expo: an Xcode project is generated from your config, and you can open it,
+run it and archive it like any other.
+
+```sh
+screenkit prebuild tvos                 # writes tvos/ (gitignored; --clean makes it anew)
+screenkit run tvos                      # build, install and launch in the simulator, follow the log
+screenkit run tvos --list               # simulators and devices
+screenkit run tvos --device "Living Room" --team ABCDE12345
+screenkit open tvos                     # the project in Xcode
+screenkit build tvos --device --team ABCDE12345 --export-method app-store-connect
+```
+
+| Expo / Capacitor | ScreenKit |
+|---|---|
+| `npx expo prebuild` | `screenkit prebuild tvos` |
+| `npx expo run:ios`, `npx cap run ios` | `screenkit run tvos` |
+| `npx cap open ios` | `screenkit open tvos` |
+| `eas build --local`, `npx cap build ios` | `screenkit build tvos --device` |
 
 ## One config for every platform
 
@@ -69,4 +90,6 @@ app's own picture:
   `--key-alias`; the passwords come from `SCREENKIT_KEYSTORE_PASSWORD` and `SCREENKIT_KEY_PASSWORD`.
 - **macOS:** signed ad hoc, so it runs on your Mac. To give it to others, sign it with a Developer ID
   and notarize it.
-- **tvOS and iOS devices:** `--device --sign "<identity>" --profile <app.mobileprovision>`.
+- **tvOS and iOS devices:** `--team <id>` (or `screenkit.<platform>.teamId`) for automatic signing,
+  or `--sign "<identity>" --profile <app.mobileprovision>` for manual signing. `--export-method`
+  picks App Store, ad hoc, development or enterprise.

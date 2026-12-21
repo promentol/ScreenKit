@@ -14,7 +14,10 @@
     "screenkit:build": "screenkit build",
     "screenkit:run": "screenkit run macos",
     "build:android": "screenkit build android",
-    "resources": "node scripts/make-resources.mjs"
+    "resources": "node scripts/make-resources.mjs",
+    "tvos": "screenkit run tvos",
+    "build:tvos": "screenkit build tvos",
+    "open:tvos": "screenkit open tvos"
   },
   "dependencies": {
     "@pixi/sound": "^6.2.0",

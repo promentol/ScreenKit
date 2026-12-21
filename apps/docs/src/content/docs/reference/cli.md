@@ -1,13 +1,15 @@
 ---
 title: The screenkit CLI
-description: init, dev, build, run, doctor and bundle -- each working through the bundler the app already uses.
+description: init, dev, build, run, prebuild, open, doctor and bundle -- each working through the bundler the app already uses.
 ---
 
 ```sh
 screenkit init          # add ScreenKit to an existing app
 screenkit dev           # the app's dev server, live in a ScreenKit window
 screenkit build         # the app's bundler + its ScreenKit config -> app.skpkg
-screenkit run macos     # build, then run the package in a ScreenKit window
+screenkit run <platform> # build, then run it: a ScreenKit window (macos), a simulator or device (tvos, ios)
+screenkit prebuild tvos # the app's Xcode project, generated from package.json (tvos, ios)
+screenkit open tvos     # that project in Xcode
 screenkit doctor        # check everything the others need
 screenkit bundle        # pack a finished build into a .skpkg
 ```
@@ -171,14 +173,23 @@ It is signed ad hoc: to give it to others, sign it with a Developer ID and notar
 ### screenkit build tvos, screenkit build ios
 
 ```sh
-screenkit build tvos|ios [--device --sign <identity> --profile <app.mobileprovision>]
+screenkit build tvos|ios [--configuration Release|Debug] [--clean]
+screenkit build tvos|ios --device [--export-method <method>] [--team <id> | --sign <identity> [--profile <file>]]
 ```
 
-An `.app` for the simulator in `dist-<platform>/`, or, with `--device`, one signed with your identity and
-provisioning profile plus an `.ipa` for Apple Configurator, Xcode's Devices window or Transporter. The icons
-(on tvOS the layered App Icon at 400x240 and 1280x768, and the top shelf images), the launch screen
-(`UILaunchScreen`: the colour and the splash) are an asset catalog generated from the app's images and
-compiled with `actool`. Always Hermes: Apple allows no JIT. iOS opens in landscape.
+Builds through the app's Xcode project (see [screenkit prebuild](#screenkit-prebuild), which it runs
+first). Without `--device` you get a Release `.app` for the simulator in `dist-<platform>/`. With
+`--device` it runs `xcodebuild archive` and then `-exportArchive`, the same steps EAS Build and
+`npx cap build ios` take, and writes `dist-<platform>/<Name>.xcarchive` and
+`dist-<platform>/<app id>-<version>.ipa`.
+
+| Option | |
+|---|---|
+| `--export-method` | `app-store-connect` (App Store and TestFlight), `release-testing` (ad hoc), `debugging` (development, the default) or `enterprise`; `screenkit.<platform>.exportMethod` |
+| `--team <id>` | automatic signing with your team; Xcode makes or renews the profile. `screenkit.<platform>.teamId` |
+| `--sign <identity>` | manual signing instead (`security find-identity -p codesigning`); `--profile <file.mobileprovision>` names the profile |
+
+Always Hermes: Apple allows no JIT. iOS opens in landscape.
 
 ### screenkit build linux
 
@@ -219,14 +230,56 @@ to assemble the app around; without one the command says so and stops.
 
 ```sh
 screenkit run macos [--size WxH] [--no-build] [--host <path>] [build options]
+screenkit run tvos|ios [--device <name|id>] [--list] [--configuration Debug|Release] [--team <id>] [--no-build] [build options]
 ```
 
-Builds, then runs `app.skpkg` in a ScreenKit window: the release path, exactly what a device runs.
-An entry module that throws or rejects is reported as such (the host exits 65). `--no-build` runs the
-existing package as it is.
+**macOS:** builds, then runs `app.skpkg` in a ScreenKit window, which is the release path, exactly
+what a device runs. An entry module that throws or rejects is reported as such (the host exits 65).
+`--no-build` runs the existing package as it is. The host is `--host <path>`, then `SCREENKIT_HOST`,
+then, inside the ScreenKit repository, the one CMake built (`runtime/build/macos/screenkit-host`).
 
-**Which host:** `--host <path>`, then `SCREENKIT_HOST`, then inside the ScreenKit repository the one
-CMake built (`runtime/build/macos/screenkit-host`).
+**tvOS and iOS** work like `npx expo run:ios`. `run` builds the package, brings the Xcode project up
+to date (`screenkit prebuild`) and builds it for the target. Then it installs the app, launches it and
+follows its log (subsystem `dev.screenkit`) until Ctrl+C.
+
+- **Which target:** `--device` takes a name (a prefix will do) or an id. Without it, `run` uses a
+  booted simulator, or else the newest one. `--list` shows them all.
+- **Simulator:** `run` boots it and opens Simulator.
+- **Apple TV, iPhone or iPad:** installed and launched with `devicectl`. A device needs a signing
+  team, from `--team` or `screenkit.<platform>.teamId`.
+
+## screenkit prebuild
+
+```sh
+screenkit prebuild tvos|ios [--clean] [--team <id>] [--out <package>]
+```
+
+Writes the app's Xcode project to `<app>/tvos` (or `ios`) from the `screenkit` block in
+`package.json`, as `npx expo prebuild` does. The folder is generated: it is added to `.gitignore`, and
+`--clean` writes it again.
+
+| In the folder | |
+|---|---|
+| `<Name>.xcodeproj`, `<Name>/Info.plist`, `<Name>/main.mm` | written once; changes made in Xcode are kept until `--clean` |
+| `ScreenKit.xcconfig` | the app id, name, version, build number and team, rewritten on every prebuild. A setting made on the target in Xcode wins over it |
+| `<Name>/Assets.xcassets` | the icon (on tvOS the layered App Icon and the top shelf images) and the launch screen, from the app's images |
+| `Frameworks/` | `ScreenKit`, `hermesvm`, `SDL3` and `SDL3_ttf` as xcframeworks, for simulator and device |
+
+The runtime is not compiled by Xcode. Ninja builds it into `ScreenKit.framework`, one tree per slice
+(`runtime/build/sdk-<platform>-simulator` and `-device`). The first prebuild takes about half a minute;
+after that it is a no-op until the runtime changes. A build phase, "Bundle ScreenKit app", runs
+`screenkit build` and copies `app.skpkg` into the app, so Run in Xcode always ships the current
+JavaScript. `run` and `build` have built the package already, so they skip that phase
+(`SKIP_BUNDLING=1`).
+
+## screenkit open
+
+```sh
+screenkit open tvos|ios [--clean] [--team <id>]
+```
+
+Prebuilds, then opens the project in Xcode (`xed`), as `npx cap open ios` does. Pick a simulator or a
+device and press Run.
 
 ## screenkit doctor
 

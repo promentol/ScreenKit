@@ -910,7 +910,9 @@ benchmark. Its two hard-won lessons carry into
 cost 41s under Ninja versus more than 12 minutes under Xcode, which spawns a full `xcodebuild` per
 probe — and **one shared source checkout with a separate build tree per platform**, because a shared
 `FETCHCONTENT_BASE_DIR` makes platforms silently overwrite each other's `libSDL3.a`. Both become moot
-for contributors once prebuilts land, which is the point.
+for contributors once prebuilts land, which is the point. The tvOS and iOS apps still get an Xcode project, as Expo
+gives one (`screenkit prebuild`), but the CLI writes it and it never compiles the runtime. Ninja
+builds the runtime into `ScreenKit.framework`, and the project links that as a prebuilt xcframework.
 
 ---
 

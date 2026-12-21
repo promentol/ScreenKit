@@ -4,7 +4,11 @@ import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { test } from 'node:test'
 
-import { MACOS_ARCHES, macosCmakeArgs, parseArches, uikitCmakeArgs } from '../src/apple.js'
+import { MACOS_ARCHES, macosCmakeArgs, parseArches } from '../src/apple.js'
+import {
+  addToGitignore, exportOptions, listDestinations, pbxString, pbxproj, pickDestination, projectName, scheme, sdkCmakeArgs,
+  xcconfig, xcodebuildArgs,
+} from '../src/xcode.js'
 import { appleAssets } from '../src/assets/generate.js'
 import { decodePng } from '../src/assets/png.js'
 import { REPO_ROOT } from '../src/hermesc.js'
@@ -46,16 +50,99 @@ test('apple: the CMake entries name the target, the identity and the signing', (
                      '-DSCREENKIT_APP_ID=com.example.sudoku', '-DSCREENKIT_APP_BUILD=10200', '-DSCREENKIT_APP_FULLSCREEN=ON']) {
     assert.ok(mac.includes(arg), arg)
   }
-  const sim = uikitCmakeArgs({ platform: 'tvos', device: false, pkgDir: '/p', config, assets: '/a' })
+  const sim = sdkCmakeArgs({ platform: 'tvos', device: false })
   assert.ok(sim.includes('-DCMAKE_OSX_SYSROOT=appletvsimulator'))
   assert.ok(sim.includes('-DSCREENKIT_TARGET=apple-tvos-simulator-arm64'))
-  assert.ok(sim.includes('-DSCREENKIT_SIGN_IDENTITY=-'))
-  const phone = uikitCmakeArgs({ platform: 'ios', device: true, pkgDir: '/p', config, identity: 'Apple Development: X',
-                                 profile: '/x.mobileprovision' })
+  const phone = sdkCmakeArgs({ platform: 'ios', device: true })
   assert.ok(phone.includes('-DCMAKE_SYSTEM_NAME=iOS'))
   assert.ok(phone.includes('-DCMAKE_OSX_SYSROOT=iphoneos'))
-  assert.ok(phone.includes('-DSCREENKIT_SIGN_IDENTITY=Apple Development: X'))
-  assert.ok(phone.includes('-DSCREENKIT_PROVISIONING_PROFILE=/x.mobileprovision'))
+  assert.ok(phone.includes('-G') && phone.includes('Ninja'), 'the runtime is never built by the Xcode generator')
+})
+
+test('xcode: the project is named for the app, and its ids are stable', () => {
+  assert.equal(projectName({ name: 'Sudoku' }), 'Sudoku')
+  assert.equal(projectName({ name: 'Café & Co' }), 'CafeCo')
+  assert.equal(projectName({ name: '2048' }), 'App2048')
+  const a = pbxproj({ platform: 'tvos', name: 'Sudoku' })
+  const b = pbxproj({ platform: 'tvos', name: 'Sudoku' })
+  assert.equal(a.text, b.text)
+  assert.match(a.text, /^\/\/ !\$\*UTF8\*\$!/)
+  for (const needle of ['SDKROOT = appletvos;', 'TARGETED_DEVICE_FAMILY = 3;', 'TVOS_DEPLOYMENT_TARGET = 17.0;',
+                        'ASSETCATALOG_COMPILER_APPICON_NAME = "App Icon & Top Shelf Image";', 'ARCHS = arm64;',
+                        'path = Frameworks/ScreenKit.xcframework;', 'path = Frameworks/hermesvm.xcframework;',
+                        'dstSubfolderSpec = 10;', 'CodeSignOnCopy', 'name = "Bundle ScreenKit app";']) {
+    assert.ok(a.text.includes(needle), needle)
+  }
+  assert.ok(!a.text.includes('PRODUCT_BUNDLE_IDENTIFIER'), 'the identity is the xcconfig\'s, not the project\'s')
+  const phone = pbxproj({ platform: 'ios', name: 'Sudoku' }).text
+  assert.ok(phone.includes('TARGETED_DEVICE_FAMILY = "1,2";') && phone.includes('ASSETCATALOG_COMPILER_APPICON_NAME = AppIcon;'))
+  assert.match(scheme({ name: 'Sudoku', targetId: a.targetId }), new RegExp(`BlueprintIdentifier = "${a.targetId}"`))
+  assert.equal(pbxString('a b'), '"a b"')
+  assert.equal(pbxString('say "hi"'), '"say \\"hi\\""')
+  assert.equal(pbxString('a//b'), '"a//b"')
+})
+
+test('xcode: the xcconfig carries the identity, the team when there is one', () => {
+  const text = xcconfig(config, { team: 'ABCDE12345' })
+  assert.match(text, /^PRODUCT_BUNDLE_IDENTIFIER = com\.example\.sudoku$/m)
+  assert.match(text, /^MARKETING_VERSION = 1\.2\.0$/m)
+  assert.match(text, /^CURRENT_PROJECT_VERSION = 10200$/m)
+  assert.match(text, /^DEVELOPMENT_TEAM = ABCDE12345$/m)
+  assert.doesNotMatch(xcconfig(config), /DEVELOPMENT_TEAM/)
+  assert.match(xcconfig({ ...config, name: 'A // B' }), /^SCREENKIT_DISPLAY_NAME = A \/ \/ B$/m)
+})
+
+test('xcode: signing and export options', () => {
+  const paths = { project: '/p/S.xcodeproj', name: 'S', derivedData: '/p/build' }
+  const auto = xcodebuildArgs({ paths, configuration: 'Release', destination: 'generic/platform=tvOS', team: 'T1', provisioning: true })
+  assert.ok(auto.includes('DEVELOPMENT_TEAM=T1') && auto.includes('-allowProvisioningUpdates') && auto.includes('SKIP_BUNDLING=1'))
+  const sim = xcodebuildArgs({ paths, configuration: 'Debug', destination: 'id=X' })
+  assert.ok(!sim.includes('-allowProvisioningUpdates'))
+  const manual = xcodebuildArgs({ paths, configuration: 'Release', destination: 'generic/platform=iOS', provisioning: true,
+                                  signing: { identity: 'Apple Distribution: X', profileName: 'Sudoku AppStore' } })
+  assert.ok(manual.includes('CODE_SIGN_STYLE=Manual') && manual.includes('PROVISIONING_PROFILE_SPECIFIER=Sudoku AppStore'))
+  assert.ok(!manual.includes('-allowProvisioningUpdates'))
+
+  const plist = exportOptions({ method: 'app-store-connect', team: 'T1', appId: 'com.example.sudoku' })
+  assert.match(plist, /<key>method<\/key>\s*<string>app-store-connect<\/string>/)
+  assert.match(plist, /<key>signingStyle<\/key>\s*<string>automatic<\/string>/)
+  const manualPlist = exportOptions({ method: 'release-testing', appId: 'com.example.sudoku',
+                                      signing: { identity: 'Apple Distribution: X & Y', profileName: 'P' } })
+  assert.match(manualPlist, /<string>Apple Distribution: X &amp; Y<\/string>/)
+  assert.match(manualPlist, /<key>com\.example\.sudoku<\/key>\s*<string>P<\/string>/)
+})
+
+test('xcode: simulators and devices of the platform, and which one run picks', () => {
+  const simulators = {
+    'com.apple.CoreSimulator.SimRuntime.tvOS-18-0': [{ udid: 'OLD', name: 'Apple TV', state: 'Shutdown', isAvailable: true }],
+    'com.apple.CoreSimulator.SimRuntime.tvOS-26-5': [
+      { udid: 'NEW', name: 'Apple TV 4K (3rd generation)', state: 'Shutdown', isAvailable: true },
+      { udid: 'GONE', name: 'Apple TV 4K', state: 'Shutdown', isAvailable: false }],
+    'com.apple.CoreSimulator.SimRuntime.iOS-26-5': [{ udid: 'PHONE', name: 'iPhone 17', state: 'Booted', isAvailable: true }],
+  }
+  const devices = [
+    { identifier: 'CORE1', deviceProperties: { name: 'Living Room', osVersionNumber: '26.1' },
+      hardwareProperties: { platform: 'tvOS', udid: 'HW1' }, connectionProperties: { tunnelState: 'connected' } },
+    { identifier: 'CORE2', deviceProperties: { name: 'My iPhone' }, hardwareProperties: { platform: 'iOS', udid: 'HW2' } },
+  ]
+  const tv = listDestinations('tvos', { simulators, devices })
+  assert.deepEqual(tv.map((d) => d.id), ['HW1', 'NEW', 'OLD'])
+  assert.equal(pickDestination(tv).id, 'NEW', 'no booted simulator: the newest')
+  assert.equal(pickDestination(tv, 'living').id, 'HW1')
+  assert.equal(pickDestination(tv, 'CORE1').id, 'HW1')
+  assert.equal(pickDestination(tv, 'Apple TV').id, 'OLD', 'an exact name before a prefix')
+  assert.equal(pickDestination(tv, 'nope'), undefined)
+  assert.equal(pickDestination(listDestinations('ios', { simulators, devices })).id, 'PHONE', 'a booted simulator first')
+})
+
+test('xcode: prebuild names the folder in the app\'s .gitignore, once', (t) => {
+  const dir = tempDir(t, 'sk-gitignore-')
+  writeFileSync(join(dir, '.gitignore'), 'node_modules')
+  addToGitignore(dir, 'tvos')
+  addToGitignore(dir, 'tvos')
+  const text = readFileSync(join(dir, '.gitignore'), 'utf8')
+  assert.equal(text.match(/^\/tvos$/gm).length, 1)
+  assert.ok(text.startsWith('node_modules\n'))
 })
 
 test('apple: the tvOS and iOS asset catalogs have the sets Info.plist and actool name', (t) => {

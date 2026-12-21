@@ -250,6 +250,62 @@ if(_uikit)
               "$<TARGET_BUNDLE_DIR:screenkit-host>"
       COMMENT "ad-hoc signing screenkit-host.app")
   endif()
+
+  # ScreenKit.framework: the same host as a dynamic framework, for the Xcode
+  # project `screenkit prebuild tvos|ios` writes (packages/cli/src/xcode.js).
+  # The runtime is still compiled here, under Ninja (Architecture.md 11); the
+  # project links this framework and embeds it beside Hermes and SDL, and its
+  # own main.mm calls ScreenKitMain. The prelude travels inside the framework.
+  # Only built when asked for (`--target ScreenKit`).
+  add_library(ScreenKit SHARED EXCLUDE_FROM_ALL ${_host_sources})
+  target_link_libraries(ScreenKit PRIVATE screenkit-core "-framework Foundation" "-framework UIKit")
+  if(SCREENKIT_DEV_CLIENT)
+    target_link_libraries(ScreenKit PRIVATE screenkit-dev)
+  endif()
+  target_compile_definitions(ScreenKit PRIVATE
+    SCREENKIT_RUNTIME_VERSION=${SCREENKIT_RUNTIME_VERSION} SCREENKIT_HOST_LIBRARY=1)
+  target_compile_options(ScreenKit PRIVATE -Wall -Wextra $<$<COMPILE_LANGUAGE:OBJCXX>:-fobjc-arc>)
+  add_dependencies(ScreenKit screenkit-dom-shim)
+  set_target_properties(ScreenKit PROPERTIES
+    FRAMEWORK                            TRUE
+    MACOSX_FRAMEWORK_INFO_PLIST          "${CMAKE_CURRENT_SOURCE_DIR}/Info-framework.plist.in"
+    MACOSX_FRAMEWORK_IDENTIFIER          "dev.screenkit.ScreenKit"
+    MACOSX_FRAMEWORK_BUNDLE_VERSION      "${SCREENKIT_RUNTIME_VERSION}"
+    MACOSX_FRAMEWORK_SHORT_VERSION_STRING "${SCREENKIT_RUNTIME_VERSION}"
+    LIBRARY_OUTPUT_DIRECTORY             "${CMAKE_BINARY_DIR}/sdk"
+    INSTALL_NAME_DIR                     "@rpath"
+    BUILD_WITH_INSTALL_NAME_DIR          TRUE
+    BUILD_WITH_INSTALL_RPATH             TRUE
+    INSTALL_RPATH                        "@executable_path/Frameworks;@loader_path/..")
+  set(SCREENKIT_FRAMEWORK_MIN_OS "${CMAKE_OSX_DEPLOYMENT_TARGET}")
+  if(CMAKE_SYSTEM_NAME STREQUAL "tvOS")
+    set(SCREENKIT_FRAMEWORK_PLATFORM "AppleTV")
+  else()
+    set(SCREENKIT_FRAMEWORK_PLATFORM "iPhone")
+  endif()
+  if(SCREENKIT_TARGET MATCHES "simulator")
+    string(APPEND SCREENKIT_FRAMEWORK_PLATFORM "Simulator")
+  else()
+    string(APPEND SCREENKIT_FRAMEWORK_PLATFORM "OS")
+  endif()
+  add_custom_command(TARGET ScreenKit POST_BUILD
+    COMMAND ${CMAKE_COMMAND} -E copy "${SCREENKIT_DOM_SHIM_HBC}" "$<TARGET_BUNDLE_DIR:ScreenKit>/dom-shim.hbc"
+    COMMENT "copying the DOM shim prelude into ScreenKit.framework")
+  set_property(TARGET ScreenKit APPEND PROPERTY LINK_DEPENDS "${SCREENKIT_DOM_SHIM_HBC}")
+  # What the CLI turns into xcframeworks: this slice of every framework the app
+  # embeds.
+  file(GENERATE OUTPUT "${CMAKE_BINARY_DIR}/sdk/screenkit-sdk.json" CONTENT "{
+  \"target\": \"${SCREENKIT_TARGET}\",
+  \"runtimeVersion\": \"${SCREENKIT_RUNTIME_VERSION}\",
+  \"deploymentTarget\": \"${CMAKE_OSX_DEPLOYMENT_TARGET}\",
+  \"frameworks\": {
+    \"ScreenKit\": \"$<TARGET_BUNDLE_DIR:ScreenKit>\",
+    \"hermesvm\": \"${HERMES_FRAMEWORK}\",
+    \"SDL3\": \"${SDL3_FRAMEWORK}\",
+    \"SDL3_ttf\": \"${SDL3_TTF_FRAMEWORK}\"
+  }
+}
+")
 elseif(SCREENKIT_MACOS_APP)
   # A Mac app: the package, the prelude and the icon in Contents/Resources,
   # Hermes and SDL in Contents/Frameworks, so it runs on any Mac on macOS 12+

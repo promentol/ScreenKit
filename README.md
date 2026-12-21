@@ -117,9 +117,11 @@ The app's id and name come from `package.json` (`"screenkit": { "android": { "ap
 
 ```sh
 npx screenkit run macos        # a native macOS window
+npx screenkit run tvos         # the Apple TV simulator, or --device for an Apple TV
+npx screenkit open tvos        # the app's generated Xcode project, as Expo's prebuild makes it
 ```
 
-`screenkit run` covers macOS today. For TVs and handhelds, install ScreenKit Go and use
+`screenkit run` covers macOS, tvOS and iOS. For other TVs and handhelds, install ScreenKit Go and use
 `screenkit dev`. To install a package on a device, this repository has scripts for its examples:
 `tools/android/android.sh` for Android TV and `tools/batocera/pi.sh` for Batocera.
 

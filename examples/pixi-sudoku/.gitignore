@@ -6,3 +6,6 @@ dist-tvos/
 dist-ios/
 dist-linux/
 dist-windows/
+
+# screenkit prebuild tvos (regenerate with screenkit prebuild tvos --clean)
+/tvos

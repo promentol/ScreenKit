@@ -43,6 +43,20 @@ npm run build:screenkit   # -> app.skpkg
 ../../runtime/build/macos/screenkit-host --window app.skpkg
 ```
 
+### Apple TV
+
+The same way as Expo: `screenkit prebuild` writes an Xcode project to `tvos/`. That folder is
+generated and gitignored, and `--clean` writes it again. The other commands use that project.
+
+```sh
+npm run tvos                          # screenkit run tvos: build, install and launch in the simulator, follow the log
+npx screenkit run tvos --list         # the simulators and Apple TVs it can run on
+npx screenkit run tvos --device "Living Room" --team ABCDE12345   # on an Apple TV
+npm run open:tvos                     # screenkit open tvos: the project in Xcode; Run there works too
+npm run build:tvos                    # a Release .app for the simulator, in dist-tvos/
+npx screenkit build tvos --device --team ABCDE12345 --export-method app-store-connect   # .xcarchive + .ipa
+```
+
 Quit calls `window.close()`. On Android TV that finishes the app. In a desktop window or a browser
 tab nothing can close it, so the game says goodbye instead.
 

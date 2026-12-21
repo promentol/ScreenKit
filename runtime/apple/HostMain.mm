@@ -57,6 +57,16 @@ namespace {
 std::string besideHost(NSString* name, NSString* type) {
   NSString* bundled = [[NSBundle mainBundle] pathForResource:name ofType:type];
   if (bundled != nil) return std::string(bundled.UTF8String);
+#if SCREENKIT_HOST_LIBRARY
+  // ScreenKit.framework carries the prelude itself, so an app built from the
+  // Xcode project gets the one that matches the runtime it links.
+  NSString* frameworks = [[NSBundle mainBundle] privateFrameworksPath];
+  NSString* inFramework = [[frameworks stringByAppendingPathComponent:@"ScreenKit.framework"]
+      stringByAppendingPathComponent:[name stringByAppendingPathExtension:type]];
+  if ([[NSFileManager defaultManager] fileExistsAtPath:inFramework]) {
+    return std::string(inFramework.UTF8String);
+  }
+#endif
 
   // Fallback for a relocated binary: next to the executable itself. Cheap, and
   // it keeps "the host cannot find its own prelude" from depending on how
@@ -131,7 +141,15 @@ std::string bundledLaunchPath() {
 // and the work queue is built on SDL's event queue. SDL_AppIterate doubles as
 // the frame tick, so requestAnimationFrame has a real clock rather than an
 // injected one.
+//
+// Built as ScreenKit.framework (SCREENKIT_HOST_LIBRARY, for the Xcode project
+// `screenkit prebuild` writes), main() belongs to the app: a main() here would
+// never run, because a dynamic library's main is not the executable's entry.
+// SDL_main.h then provides no main, and the app's main.mm calls ScreenKitMain.
 #define SDL_MAIN_USE_CALLBACKS 1
+#if SCREENKIT_HOST_LIBRARY
+#define SDL_MAIN_NOIMPL 1
+#endif
 #include <SDL3/SDL_main.h>
 
 namespace {
@@ -340,6 +358,20 @@ void SDL_AppQuit(void* appstate, SDL_AppResult result) {
   if (state->window != nullptr) SDL_DestroyWindow(state->window);
   delete state;
 }
+
+#if SCREENKIT_HOST_LIBRARY
+namespace {
+int SDLCALL enterCallbacks(int argc, char* argv[]) {
+  return SDL_EnterAppMainCallbacks(argc, argv, SDL_AppInit, SDL_AppIterate, SDL_AppEvent, SDL_AppQuit);
+}
+}  // namespace
+
+/// The app's entry, from ScreenKit.framework: what SDL_main.h's main() does --
+/// SDL sets up UIApplication and its delegate, then runs the callbacks above.
+extern "C" __attribute__((visibility("default"))) int ScreenKitMain(int argc, char* argv[]) {
+  return SDL_RunApp(argc, argv, enterCallbacks, nullptr);
+}
+#endif
 
 #else  // macOS
 
